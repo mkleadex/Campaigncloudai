@@ -12,10 +12,13 @@ export type WorkspaceAccount = {
   password: string;
 };
 
+const ADMIN_EMAIL = "muhammadkabir11111@gmail.com";
+
 type AuthResult = { ok: boolean; message: string };
 
 type AuthContextValue = {
   workspace: WorkspaceAccount | null;
+  isAdmin: boolean;
   ready: boolean;
   createWorkspace: (workspace: WorkspaceAccount) => AuthResult;
   signIn: (email: string, password: string) => AuthResult;
@@ -49,6 +52,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<AuthContextValue>(() => ({
     workspace,
+    isAdmin: workspace?.email.trim().toLowerCase() === ADMIN_EMAIL,
     ready: true,
     createWorkspace: (newAccount) => {
       if (account) return { ok: false, message: "A workspace already exists in this browser. Please sign in instead." };

@@ -9,6 +9,7 @@ import ErrorBoundary from "./components/ErrorBoundary";
 import { AuthProvider } from "./contexts/AuthContext";
 import { ThemeProvider } from "./contexts/ThemeContext";
 import AuthPage from "./pages/AuthPage";
+import AdminPage from "./pages/AdminPage";
 import CampaignWizard from "./pages/CampaignWizard";
 import CampaignsPage from "./pages/CampaignsPage";
 import Dashboard from "./pages/Dashboard";
@@ -29,6 +30,7 @@ function Router() {
       <Route path="/dashboard/new-sms" component={CampaignWizard} />
       <Route path="/dashboard/new-voice" component={CampaignWizard} />
       <Route path="/dashboard/campaigns" component={CampaignsPage} />
+      <Route path="/admin" component={AdminPage} />
       <Route path="/security" component={SecurityPage} />
       <Route path="/legal/:page" component={LegalPage} />
       <Route path="/404" component={NotFound} />

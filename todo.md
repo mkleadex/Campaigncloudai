@@ -2,3 +2,8 @@
 - [x] Add local workspace account storage and persisted signed-in session state.
 - [x] Route successful registration and login to the dashboard and provide sign-out behavior.
 - [x] Test the complete registration and login journey in the browser.
+- [x] Review the saved workspace account structure and dashboard demo data.
+- [x] Add an administrator role to the current workspace account and an admin-only dashboard entry.
+- [x] Replace inherited demo metrics and campaign history with a zero-state for newly created workspaces.
+- [x] Validate administrator visibility and the new-workspace dashboard state.
+- [x] Enforce administrator access specifically for muhammadkabir11111@gmail.com.
