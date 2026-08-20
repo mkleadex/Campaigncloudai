@@ -3,6 +3,7 @@
  * for planning communication campaigns with aggregate-only audience data.
  */
 import Brand from "@/components/Brand";
+import { useWorkspaceAuth } from "@/contexts/AuthContext";
 import {
   Bell,
   CircleHelp,
@@ -19,7 +20,7 @@ import {
   WalletCards,
   X,
 } from "lucide-react";
-import { ReactNode, useState } from "react";
+import { ReactNode, useEffect, useState } from "react";
 import { Link, useLocation } from "wouter";
 
 const navigation = [
@@ -52,9 +53,22 @@ function NavItem({ item, active, onClick }: { item: (typeof navigation)[number] 
 }
 
 export default function DashboardLayout({ children, title, eyebrow = "Workspace", action }: Props) {
-  const [location] = useLocation();
+  const [location, setLocation] = useLocation();
+  const { workspace, ready, signOut } = useWorkspaceAuth();
   const [open, setOpen] = useState(false);
   const isActive = (href?: string) => Boolean(href && (location === href || (href !== "/dashboard" && location.startsWith(href))));
+  const initials = workspace?.fullName.split(" ").filter(Boolean).slice(0, 2).map((name) => name[0]).join("").toUpperCase() || "CC";
+
+  useEffect(() => {
+    if (ready && !workspace) setLocation("/login");
+  }, [ready, setLocation, workspace]);
+
+  function handleSignOut() {
+    signOut();
+    setLocation("/login");
+  }
+
+  if (!ready || !workspace) return <div className="grid min-h-screen place-items-center bg-[#F5F8F8] font-mono text-xs font-bold uppercase tracking-[0.14em] text-[#5A7380]">Preparing secure workspace…</div>;
 
   return (
     <div className="min-h-screen bg-[#F5F8F8] text-[#102D40] lg:grid lg:grid-cols-[252px_minmax(0,1fr)]">
@@ -76,7 +90,7 @@ export default function DashboardLayout({ children, title, eyebrow = "Workspace"
         <div className="mt-auto rounded-2xl bg-[#09263A] p-4 text-white">
           <div className="flex items-center gap-2 text-xs font-bold"><ShieldCheck className="h-4 w-4 text-[#2EE6B8]" />Controlled workspace</div>
           <p className="mt-2 text-xs leading-5 text-[#B7C8CF]">Reach data is shown as an aggregate estimate only.</p>
-          <button type="button" className="mt-3 flex items-center gap-2 text-xs font-bold text-[#2EE6B8]"><LogOut className="h-3.5 w-3.5" />Sign out</button>
+          <button type="button" onClick={handleSignOut} className="mt-3 flex items-center gap-2 text-xs font-bold text-[#2EE6B8]"><LogOut className="h-3.5 w-3.5" />Sign out</button>
         </div>
       </aside>
 
@@ -91,7 +105,7 @@ export default function DashboardLayout({ children, title, eyebrow = "Workspace"
         <header className="relative flex min-h-[86px] items-center justify-between overflow-hidden border-b border-[#E1EAEC] bg-white px-5 sm:px-8 lg:px-10">
           <div className="pointer-events-none absolute right-8 top-0 h-px w-44 bg-gradient-to-r from-transparent via-[#2EE6B8] to-transparent" />
           <div className="flex min-w-0 items-center gap-3"><button type="button" onClick={() => setOpen(true)} className="rounded-lg p-2 text-[#34505D] lg:hidden"><Menu className="h-5 w-5" /></button><div><p className="font-mono text-[10px] font-bold uppercase tracking-[0.16em] text-[#91A2AA]">{eyebrow}</p><h1 className="mt-0.5 truncate font-display text-xl font-extrabold tracking-[-0.04em] text-[#0A263C]">{title}</h1></div></div>
-          <div className="flex items-center gap-3">{action}<button type="button" className="relative rounded-xl p-2 text-[#54707C] transition-colors hover:bg-[#F0F7F6]"><Bell className="h-5 w-5" /><span className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-[#2EE6B8]" /></button><span className="grid h-9 w-9 place-items-center rounded-xl bg-[#DDF5EE] font-mono text-xs font-bold text-[#0A8D70]">AO</span></div>
+          <div className="flex items-center gap-3">{action}<button type="button" className="relative rounded-xl p-2 text-[#54707C] transition-colors hover:bg-[#F0F7F6]"><Bell className="h-5 w-5" /><span className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-[#2EE6B8]" /></button><span title={workspace.fullName} className="grid h-9 w-9 place-items-center rounded-xl bg-[#DDF5EE] font-mono text-xs font-bold text-[#0A8D70]">{initials}</span></div>
         </header>
         <div className="console-canvas mx-auto max-w-[1480px] px-5 py-7 sm:px-8 lg:px-10">{children}</div>
       </main>

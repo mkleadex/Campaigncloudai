@@ -1,0 +1,4 @@
+- [x] Inspect the registration, login, dashboard, and routing implementation.
+- [x] Add local workspace account storage and persisted signed-in session state.
+- [x] Route successful registration and login to the dashboard and provide sign-out behavior.
+- [x] Test the complete registration and login journey in the browser.
