@@ -1,42 +1,50 @@
+/**
+ * Quiet Infrastructure: CampaignCloud routes keep the public narrative and
+ * controlled workspace visually connected through midnight navy and Signal Teal.
+ */
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import NotFound from "@/pages/NotFound";
 import { Route, Switch } from "wouter";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { ThemeProvider } from "./contexts/ThemeContext";
+import AuthPage from "./pages/AuthPage";
+import CampaignWizard from "./pages/CampaignWizard";
+import CampaignsPage from "./pages/CampaignsPage";
+import Dashboard from "./pages/Dashboard";
 import Home from "./pages/Home";
-
+import LegalPage from "./pages/LegalPage";
+import NotFound from "./pages/NotFound";
+import SecurityPage from "./pages/SecurityPage";
 
 function Router() {
   return (
     <Switch>
-      <Route path={"/"} component={Home} />
-      <Route path={"/404"} component={NotFound} />
-      {/* Final fallback route */}
+      <Route path="/" component={Home} />
+      <Route path="/login" component={AuthPage} />
+      <Route path="/register" component={AuthPage} />
+      <Route path="/forgot-password" component={AuthPage} />
+      <Route path="/reset-password" component={AuthPage} />
+      <Route path="/dashboard" component={Dashboard} />
+      <Route path="/dashboard/new-sms" component={CampaignWizard} />
+      <Route path="/dashboard/new-voice" component={CampaignWizard} />
+      <Route path="/dashboard/campaigns" component={CampaignsPage} />
+      <Route path="/security" component={SecurityPage} />
+      <Route path="/legal/:page" component={LegalPage} />
+      <Route path="/404" component={NotFound} />
       <Route component={NotFound} />
     </Switch>
   );
 }
 
-// NOTE: About Theme
-// - First choose a default theme according to your design style (dark or light bg), than change color palette in index.css
-//   to keep consistent foreground/background color across components
-// - If you want to make theme switchable, pass `switchable` ThemeProvider and use `useTheme` hook
-
-function App() {
+export default function App() {
   return (
     <ErrorBoundary>
-      <ThemeProvider
-        defaultTheme="light"
-        // switchable
-      >
+      <ThemeProvider defaultTheme="dark">
         <TooltipProvider>
-          <Toaster />
+          <Toaster richColors position="top-right" />
           <Router />
         </TooltipProvider>
       </ThemeProvider>
     </ErrorBoundary>
   );
 }
-
-export default App;
