@@ -15,3 +15,7 @@
 - [x] Design and generate a branded one-page proposal PDF.
 - [x] Verify PDF layout and prepare concise meeting-presentation guidance.
 - [x] Save presenter guidance covering the opening, value framing, responsible-use boundary, and pilot call to action.
+- [x] Draft a formal one-page introduction letter to a political officeholder.
+- [x] Format and generate the customized letter as a polished PDF.
+- [x] Verify layout and include clear addressee customization instructions.
+- [x] Save a separate addressee and sender customization guide for the delivered letter.

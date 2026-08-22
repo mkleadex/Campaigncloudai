@@ -1,0 +1,11 @@
+{
+  "task_kind": "new-document",
+  "output": "pdf",
+  "signals": ["formal business letter", "one-page political-officeholder correspondence"],
+  "hard_constraints": ["one page", "portrait A4", "formal letter structure", "customizable addressee and signer fields"],
+  "content_features": {
+    "code_blocks": 0,
+    "defined_terms": 0,
+    "portrait_images": 0
+  }
+}
