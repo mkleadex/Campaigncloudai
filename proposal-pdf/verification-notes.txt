@@ -1,0 +1,2 @@
+One-page A4 proposal visually reviewed after final refinement on 2026-08-20.
+The dark hero, brand header, value cards, compact pilot sequence, and meeting call-to-action are legible and balanced. The pilot copy was shortened to avoid narrow-column wrapping. Deterministic PDF verification passed with seven checks and no warnings or failures.

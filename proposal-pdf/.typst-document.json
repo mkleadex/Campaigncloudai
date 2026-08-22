@@ -1,0 +1,10 @@
+{
+  "entry": "main.typ",
+  "metadata": {
+    "author": "CampaignCloud AI",
+    "subtitle": "A responsible communications infrastructure proposal for public service outreach",
+    "title": "CampaignCloud AI"
+  },
+  "mode": "report",
+  "theme": "report-theme.typ"
+}

@@ -1,0 +1,11 @@
+{
+  "task_kind": "new-document",
+  "output": "pdf",
+  "signals": ["one-page proposal", "public-sector briefing"],
+  "hard_constraints": ["one page", "portrait A4", "CampaignCloud AI brand styling", "meeting-oriented call to action"],
+  "content_features": {
+    "code_blocks": 0,
+    "defined_terms": 0,
+    "portrait_images": 0
+  }
+}
