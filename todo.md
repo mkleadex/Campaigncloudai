@@ -19,3 +19,6 @@
 - [x] Format and generate the customized letter as a polished PDF.
 - [x] Verify layout and include clear addressee customization instructions.
 - [x] Save a separate addressee and sender customization guide for the delivered letter.
+- [x] Review the existing letter and website pricing language for a clearer service explanation.
+- [x] Revise the political-officeholder letter to explain services and pricing transparently.
+- [x] Verify the revised one-page letter and deliver the updated PDF.
