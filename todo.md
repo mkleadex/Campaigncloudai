@@ -25,3 +25,6 @@
 - [x] Frame the community-outreach challenge and CampaignCloud AI solution clearly in the formal letter.
 - [x] Explain the state, local-government, area, aggregate reach, pricing, sender ID, message, review, and delivery workflow.
 - [x] Verify the revised one-page letter and export the improved PDF.
+- [x] Replace name-dependent recipient fields with a reusable office-based addressee and salutation.
+- [x] Update the letter guidance for delivery when no personal recipient name is known.
+- [x] Verify and export the reusable generic version of the letter.

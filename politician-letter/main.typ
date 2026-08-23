@@ -53,8 +53,8 @@
 
 #v(8pt)
 
-#field([Honourable [Full Name]]) \
-#field([[Title / Office]]) \
+The Office of the Honourable Public Officeholder \
+#field([[Public Office / Constituency]]) \
 #field([[Office Address]]) \
 #field([[City, State]])
 
@@ -64,7 +64,7 @@
 
 #v(7pt)
 
-Dear Honourable #field([[Surname]]),
+Dear Sir/Madam,
 
 I write to introduce *CampaignCloud AI*, a controlled communications workspace created to solve a practical outreach problem: it is often difficult for an officeholder or public team to get an important message to the right community quickly, estimate the likely reach and cost, and manage the process without assembling or sharing residents’ phone-contact details.
 
@@ -76,7 +76,7 @@ Once the location and quantity are chosen, the team provides an approved sender 
   #text(size: 7.9pt, weight: "bold", fill: navy)[Indicative SMS pricing:] #text(size: 7.9pt, fill: navy)[₦100 per requested recipient for 1–5,000 messages; ₦95 for 5,001–10,000; ₦90 for 10,001–20,000; ₦85 for 20,001–50,000; and ₦80 for 50,001+. The final cost is shown before payment. Voice-campaign and dedicated-number pricing are quoted against the approved scope, recording, delivery window, and availability.]
 ]
 
-I would welcome the opportunity to request a brief 30-minute meeting with you or a designated member of your communications, operations, or public-engagement team. The purpose would be to demonstrate the platform and discuss whether a small, focused pilot could support one priority public-information use case within your office or constituency.
+I would welcome the opportunity to request a brief 30-minute meeting with a designated member of your communications, operations, or public-engagement team. The purpose would be to demonstrate the platform and discuss whether a small, focused pilot could support one priority public-information use case within the office or constituency.
 
 Thank you for your consideration. I would be pleased to arrange a convenient time and provide any further information required.
 
