@@ -29,14 +29,14 @@ const navigation = [
   { label: "New SMS campaign", href: "/dashboard/new-sms", icon: MessageSquareText },
   { label: "New Voice campaign", href: "/dashboard/new-voice", icon: Volume2 },
   { label: "My campaigns", href: "/dashboard/campaigns", icon: FileText },
-  { label: "Wallet", href: "/dashboard", icon: WalletCards },
-  { label: "Transactions", href: "/dashboard", icon: CreditCard },
+  { label: "Wallet", href: "/dashboard/wallet", icon: WalletCards },
+  { label: "Transactions", href: "/dashboard/transactions", icon: CreditCard },
 ];
 
 const secondary = [
   { label: "Notifications", icon: Bell },
-  { label: "Profile", icon: UserRound },
-  { label: "Security", icon: ShieldCheck, href: "/security" },
+  { label: "Profile", icon: UserRound, href: "/dashboard/profile" },
+  { label: "Security", icon: ShieldCheck, href: "/dashboard/security" },
   { label: "Support", icon: CircleHelp },
 ];
 

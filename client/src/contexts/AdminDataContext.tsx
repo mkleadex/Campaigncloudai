@@ -1,115 +1,97 @@
-/**
- * Administrator-managed configuration for the CampaignCloud AI prototype.
- * Data is deliberately aggregate-only and persists in this browser so the
- * protected console and campaign builder share a single source of truth.
- */
-import { CampaignKind, DEMO_REACH, LOCATIONS } from "@/lib/campaignData";
-import { createContext, ReactNode, useContext, useEffect, useMemo, useState } from "react";
+/** Shared server-backed workspace data used by both customer and admin screens. */
+import { trpc } from "@/lib/trpc";
+import { TRPCClientError } from "@trpc/client";
+import { createContext, ReactNode, useContext, useMemo } from "react";
 import { useWorkspaceAuth } from "./AuthContext";
 
-export type ManagedLga = { id: string; name: string; estimatedReach: number };
-export type ManagedState = { id: string; name: string; lgas: ManagedLga[] };
-export type ManagedUser = { id: string; fullName: string; email: string; organization: string; role: "admin" | "user"; createdAt: number };
-export type ManagedCampaign = { id: string; type: CampaignKind; location: string; quantity: number; status: "Draft" | "Under review" | "Scheduled" | "Completed"; createdAt: number };
-type AdminData = { geography: ManagedState[]; users: ManagedUser[]; campaigns: ManagedCampaign[] };
+export type ManagedLga = { id: number; stateId: number; name: string; estimatedReach: number };
+export type ManagedState = { id: number; name: string; lgas: ManagedLga[] };
+export type ManagedUser = { id: number; fullName: string; organization: string; email: string; phone: string; role: "admin" | "user"; createdAt: Date; lastSignedIn: Date };
+export type ManagedCampaign = { id: number; reference: string; type: "SMS" | "Voice"; stateName: string; lgaName: string; requestedQuantity: number; amount: number; paymentStatus: "unpaid" | "pending_online" | "paid"; reviewStatus: "not_submitted" | "pending_review" | "approved" | "rejected"; deliveryStatus: "not_scheduled" | "scheduled" | "completed"; audioUrl: string | null; audioDurationSeconds: number | null; createdAt: Date; account?: { id: number; fullName: string; email: string } | null };
+export type WalletTransaction = { id: number; amount: number; type: "online_payment" | "coupon_credit" | "campaign_debit" | "admin_adjustment"; status: "pending" | "confirmed" | "void"; reference: string; note: string | null; createdAt: Date };
+export type WalletCoupon = { id: number; code: string; amount: number; status: "active" | "redeemed" | "void"; createdAt: Date };
 
-type AdminDataContextValue = AdminData & {
-  addUser: (input: Omit<ManagedUser, "id" | "createdAt">) => { ok: boolean; message: string };
-  removeUser: (id: string) => { ok: boolean; message: string };
-  addCampaign: (input: Omit<ManagedCampaign, "id" | "createdAt">) => void;
-  removeCampaign: (id: string) => void;
-  addState: (name: string) => { ok: boolean; message: string };
-  removeState: (id: string) => void;
-  addLga: (stateId: string, name: string, estimatedReach: number) => { ok: boolean; message: string };
-  removeLga: (stateId: string, lgaId: string) => void;
-  setReach: (stateId: string, lgaId: string, estimatedReach: number) => void;
+type Result = { ok: boolean; message: string };
+type AdminDataContextValue = {
+  ready: boolean;
+  loading: boolean;
+  geography: ManagedState[];
+  users: ManagedUser[];
+  campaigns: ManagedCampaign[];
+  wallet: { balance: number };
+  transactions: WalletTransaction[];
+  coupons: WalletCoupon[];
+  paymentLink: string;
+  refresh: () => Promise<void>;
+  addState: (name: string) => Promise<Result>;
+  deleteState: (stateId: number) => Promise<Result>;
+  addLga: (stateId: number, name: string, estimatedReach: number) => Promise<Result>;
+  updateReach: (lgaId: number, estimatedReach: number) => Promise<Result>;
+  deleteLga: (lgaId: number) => Promise<Result>;
+  setPaymentLink: (link: string) => Promise<Result>;
+  createCoupon: (amount: number) => Promise<{ ok: boolean; message: string; code?: string }>;
+  voidCoupon: (couponId: number) => Promise<Result>;
+  deleteCampaign: (campaignId: number) => Promise<Result>;
+  payCampaignFromWallet: (campaignId: number) => Promise<Result>;
+  createOnlinePaymentIntent: (amount: number) => Promise<{ ok: boolean; message: string; paymentLink?: string }>;
+  redeemCoupon: (code: string) => Promise<Result>;
 };
 
-const STORAGE_KEY = "campaigncloud.admin.configuration.v1";
 const AdminDataContext = createContext<AdminDataContextValue | undefined>(undefined);
-const makeId = (prefix: string) => `${prefix}_${crypto.randomUUID().slice(0, 8)}`;
-
-function makeDefaultData(): AdminData {
-  return {
-    geography: Object.entries(LOCATIONS).map(([name, lgas]) => ({
-      id: makeId("state"),
-      name,
-      lgas: [...lgas].map((lga) => ({ id: makeId("lga"), name: lga, estimatedReach: DEMO_REACH[`${name}:${lga}`] ?? 0 })),
-    })),
-    users: [],
-    campaigns: [],
-  };
-}
-
-function readData(): AdminData {
-  try {
-    const stored = window.localStorage.getItem(STORAGE_KEY);
-    if (!stored) return makeDefaultData();
-    const parsed = JSON.parse(stored) as AdminData;
-    if (!Array.isArray(parsed.geography) || !Array.isArray(parsed.users) || !Array.isArray(parsed.campaigns)) return makeDefaultData();
-    return parsed;
-  } catch {
-    return makeDefaultData();
-  }
-}
+const failure = (error: unknown): Result => ({ ok: false, message: error instanceof TRPCClientError ? error.message : "The requested change could not be completed." });
 
 export function AdminDataProvider({ children }: { children: ReactNode }) {
-  const { workspace, isAdmin } = useWorkspaceAuth();
-  const [data, setData] = useState<AdminData>(() => readData());
+  const { isAdmin, workspace } = useWorkspaceAuth();
+  const utils = trpc.useUtils();
+  const overview = trpc.workspace.overview.useQuery(undefined, { retry: false, enabled: Boolean(workspace), refetchInterval: 10_000 });
+  const admin = trpc.workspace.admin.dashboard.useQuery(undefined, { retry: false, enabled: Boolean(workspace && isAdmin), refetchInterval: 10_000 });
+  const addStateMutation = trpc.workspace.admin.addState.useMutation();
+  const deleteStateMutation = trpc.workspace.admin.deleteState.useMutation();
+  const addLgaMutation = trpc.workspace.admin.addLga.useMutation();
+  const updateReachMutation = trpc.workspace.admin.updateReach.useMutation();
+  const deleteLgaMutation = trpc.workspace.admin.deleteLga.useMutation();
+  const paymentLinkMutation = trpc.workspace.admin.setPaymentLink.useMutation();
+  const createCouponMutation = trpc.workspace.admin.createCoupon.useMutation();
+  const voidCouponMutation = trpc.workspace.admin.voidCoupon.useMutation();
+  const deleteCampaignMutation = trpc.workspace.admin.deleteCampaign.useMutation();
+  const payCampaignMutation = trpc.workspace.payCampaignFromWallet.useMutation();
+  const paymentIntentMutation = trpc.workspace.createOnlinePaymentIntent.useMutation();
+  const redeemCouponMutation = trpc.workspace.redeemCoupon.useMutation();
 
-  useEffect(() => {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-  }, [data]);
-
-  useEffect(() => {
-    if (!workspace) return;
-    setData((current) => {
-      const email = workspace.email.trim().toLowerCase();
-      const record = current.users.find((user) => user.email.toLowerCase() === email);
-      const desiredRole: ManagedUser["role"] = isAdmin ? "admin" : "user";
-      if (record && record.role === desiredRole) return current;
-      const currentUser: ManagedUser = { id: record?.id ?? makeId("usr"), fullName: workspace.fullName, email, organization: workspace.organization, role: desiredRole, createdAt: record?.createdAt ?? Date.now() };
-      return { ...current, users: record ? current.users.map((user) => user.id === record.id ? currentUser : user) : [currentUser, ...current.users] };
-    });
-  }, [isAdmin, workspace]);
+  const refresh = async () => {
+    await Promise.all([utils.workspace.overview.invalidate(), utils.workspace.admin.dashboard.invalidate()]);
+  };
+  const geography = (overview.data?.geography ?? admin.data?.geography ?? []) as ManagedState[];
+  const users = (admin.data?.users ?? []) as ManagedUser[];
+  const campaigns = ((isAdmin ? admin.data?.campaigns : overview.data?.campaigns) ?? []) as ManagedCampaign[];
+  const transactions = (overview.data?.transactions ?? []) as WalletTransaction[];
+  const coupons = (admin.data?.coupons ?? []) as WalletCoupon[];
+  const paymentLink = isAdmin ? (admin.data?.paymentLink ?? overview.data?.paymentLink ?? "") : (overview.data?.paymentLink ?? "");
 
   const value = useMemo<AdminDataContextValue>(() => ({
-    ...data,
-    addUser: (input) => {
-      const email = input.email.trim().toLowerCase();
-      if (!input.fullName.trim() || !input.organization.trim() || !email) return { ok: false, message: "Enter a name, organisation, and email address." };
-      if (data.users.some((user) => user.email.toLowerCase() === email)) return { ok: false, message: "That email is already listed in the workspace directory." };
-      setData((current) => ({ ...current, users: [{ ...input, id: makeId("usr"), fullName: input.fullName.trim(), organization: input.organization.trim(), email, createdAt: Date.now() }, ...current.users] }));
-      return { ok: true, message: "User added to the workspace directory." };
-    },
-    removeUser: (id) => {
-      const record = data.users.find((user) => user.id === id);
-      if (!record) return { ok: false, message: "The user record no longer exists." };
-      if (record.role === "admin") return { ok: false, message: "The designated administrator record is protected." };
-      setData((current) => ({ ...current, users: current.users.filter((user) => user.id !== id) }));
-      return { ok: true, message: "User removed from the workspace directory." };
-    },
-    addCampaign: (input) => setData((current) => ({ ...current, campaigns: [{ ...input, id: makeId("cmp"), createdAt: Date.now() }, ...current.campaigns] })),
-    removeCampaign: (id) => setData((current) => ({ ...current, campaigns: current.campaigns.filter((campaign) => campaign.id !== id) })),
-    addState: (name) => {
-      const trimmed = name.trim();
-      if (!trimmed) return { ok: false, message: "Enter a state or territory name." };
-      if (data.geography.some((state) => state.name.toLowerCase() === trimmed.toLowerCase())) return { ok: false, message: "That state is already configured." };
-      setData((current) => ({ ...current, geography: [...current.geography, { id: makeId("state"), name: trimmed, lgas: [] }] }));
-      return { ok: true, message: "State added to the campaign geography." };
-    },
-    removeState: (id) => setData((current) => ({ ...current, geography: current.geography.filter((state) => state.id !== id) })),
-    addLga: (stateId, name, estimatedReach) => {
-      const trimmed = name.trim();
-      const state = data.geography.find((item) => item.id === stateId);
-      if (!state || !trimmed) return { ok: false, message: "Choose a state and enter an LGA name." };
-      if (state.lgas.some((lga) => lga.name.toLowerCase() === trimmed.toLowerCase())) return { ok: false, message: "That local government is already listed for this state." };
-      setData((current) => ({ ...current, geography: current.geography.map((item) => item.id === stateId ? { ...item, lgas: [...item.lgas, { id: makeId("lga"), name: trimmed, estimatedReach: Math.max(0, estimatedReach) }] } : item) }));
-      return { ok: true, message: "Local government and aggregate reach added." };
-    },
-    removeLga: (stateId, lgaId) => setData((current) => ({ ...current, geography: current.geography.map((state) => state.id === stateId ? { ...state, lgas: state.lgas.filter((lga) => lga.id !== lgaId) } : state) })),
-    setReach: (stateId, lgaId, estimatedReach) => setData((current) => ({ ...current, geography: current.geography.map((state) => state.id === stateId ? { ...state, lgas: state.lgas.map((lga) => lga.id === lgaId ? { ...lga, estimatedReach: Math.max(0, estimatedReach) } : lga) } : state) })),
-  }), [data]);
+    ready: !overview.isLoading,
+    loading: overview.isLoading || (isAdmin && admin.isLoading),
+    geography,
+    users,
+    campaigns,
+    wallet: overview.data?.wallet ?? { balance: 0 },
+    transactions,
+    coupons,
+    paymentLink,
+    refresh,
+    addState: async (name) => { try { await addStateMutation.mutateAsync({ name }); await refresh(); return { ok: true, message: "State added for all users." }; } catch (error) { return failure(error); } },
+    deleteState: async (stateId) => { try { await deleteStateMutation.mutateAsync({ stateId }); await refresh(); return { ok: true, message: "State and local governments removed for all users." }; } catch (error) { return failure(error); } },
+    addLga: async (stateId, name, estimatedReach) => { try { await addLgaMutation.mutateAsync({ stateId, name, estimatedReach }); await refresh(); return { ok: true, message: "Local government and reach estimate added for all users." }; } catch (error) { return failure(error); } },
+    updateReach: async (lgaId, estimatedReach) => { try { await updateReachMutation.mutateAsync({ lgaId, estimatedReach }); await refresh(); return { ok: true, message: "Aggregate reach updated for all users." }; } catch (error) { return failure(error); } },
+    deleteLga: async (lgaId) => { try { await deleteLgaMutation.mutateAsync({ lgaId }); await refresh(); return { ok: true, message: "Local government removed for all users." }; } catch (error) { return failure(error); } },
+    setPaymentLink: async (link) => { try { await paymentLinkMutation.mutateAsync({ paymentLink: link }); await refresh(); return { ok: true, message: "Payment link is now available in all user wallets." }; } catch (error) { return failure(error); } },
+    createCoupon: async (amount) => { try { const coupon = await createCouponMutation.mutateAsync({ amount }); await refresh(); return { ok: true, code: coupon.code, message: "Coupon created. Give this code to the intended user." }; } catch (error) { return failure(error); } },
+    voidCoupon: async (couponId) => { try { await voidCouponMutation.mutateAsync({ couponId }); await refresh(); return { ok: true, message: "Coupon voided." }; } catch (error) { return failure(error); } },
+    deleteCampaign: async (campaignId) => { try { await deleteCampaignMutation.mutateAsync({ campaignId }); await refresh(); return { ok: true, message: "Campaign removed from the shared record." }; } catch (error) { return failure(error); } },
+    payCampaignFromWallet: async (campaignId) => { try { await payCampaignMutation.mutateAsync({ campaignId }); await refresh(); return { ok: true, message: "Wallet payment recorded. The campaign is now pending administrative review." }; } catch (error) { return failure(error); } },
+    createOnlinePaymentIntent: async (amount) => { try { const intent = await paymentIntentMutation.mutateAsync({ amount }); await refresh(); return { ok: true, paymentLink: intent.paymentLink, message: `Payment request ${intent.reference} is pending external confirmation.` }; } catch (error) { return failure(error); } },
+    redeemCoupon: async (code) => { try { const result = await redeemCouponMutation.mutateAsync({ code }); await refresh(); return { ok: true, message: `₦${result.amount.toLocaleString("en-NG")} was added to your wallet.` }; } catch (error) { return failure(error); } },
+  }), [addLgaMutation, addStateMutation, admin.isLoading, campaigns, coupons, createCouponMutation, deleteCampaignMutation, deleteLgaMutation, deleteStateMutation, geography, isAdmin, overview.data?.wallet, overview.isLoading, payCampaignMutation, paymentIntentMutation, paymentLink, paymentLinkMutation, redeemCouponMutation, refresh, transactions, updateReachMutation, users, voidCouponMutation]);
 
   return <AdminDataContext.Provider value={value}>{children}</AdminDataContext.Provider>;
 }

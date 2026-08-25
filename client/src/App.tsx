@@ -10,6 +10,7 @@ import { AdminDataProvider } from "./contexts/AdminDataContext";
 import { AuthProvider } from "./contexts/AuthContext";
 import { ThemeProvider } from "./contexts/ThemeContext";
 import AuthPage from "./pages/AuthPage";
+import AccountPage from "./pages/AccountPage";
 import AdminPage from "./pages/AdminPage";
 import CampaignWizard from "./pages/CampaignWizard";
 import CampaignsPage from "./pages/CampaignsPage";
@@ -18,6 +19,7 @@ import Home from "./pages/Home";
 import LegalPage from "./pages/LegalPage";
 import NotFound from "./pages/NotFound";
 import SecurityPage from "./pages/SecurityPage";
+import WalletPage from "./pages/WalletPage";
 function Router() {
   // make sure to consider if you need authentication for certain routes
   return (
@@ -31,6 +33,10 @@ function Router() {
       <Route path="/dashboard/new-sms" component={CampaignWizard} />
       <Route path="/dashboard/new-voice" component={CampaignWizard} />
       <Route path="/dashboard/campaigns" component={CampaignsPage} />
+      <Route path="/dashboard/wallet" component={WalletPage} />
+      <Route path="/dashboard/transactions" component={WalletPage} />
+      <Route path="/dashboard/profile" component={AccountPage} />
+      <Route path="/dashboard/security" component={AccountPage} />
       <Route path="/admin" component={AdminPage} />
       <Route path="/security" component={SecurityPage} />
       <Route path="/legal/:page" component={LegalPage} />

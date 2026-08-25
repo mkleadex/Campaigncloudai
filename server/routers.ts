@@ -6,6 +6,7 @@ import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
 import { publicProcedure, router } from "./_core/trpc";
 import { ADMIN_EMAIL, createSessionToken, hashPassword, hashSessionToken, normalizeEmail, SESSION_TTL_SECONDS, verifyPassword, WORKSPACE_SESSION_COOKIE } from "./workspaceAuth";
+import { workspaceManagementRouter } from "./workspaceManagement";
 
 const workspaceAccountInput = z.object({
   fullName: z.string().trim().min(2).max(200),
@@ -86,6 +87,7 @@ export const appRouter = router({
       return { success: true } as const;
     }),
   }),
+  workspace: workspaceManagementRouter,
 
   // TODO: add feature routers here, e.g.
   // todo: router({

@@ -32,3 +32,16 @@
 - [x] Design a persistent password-hash and secure session approach for cross-browser dashboard access.
 - [x] Implement server-backed registration, login, session restoration, and administrator continuity.
 - [x] Validate registration and returning-user login from a clean browser session.
+- [x] Audit shared data persistence, admin user visibility, dashboard navigation, campaign states, wallet controls, and voice upload behavior.
+- [x] Move administrator-managed states, local governments, reach estimates, campaigns, users, and payment configuration into shared server-backed storage.
+- [x] Repair wallet, transactions, profile, security, and logout navigation actions.
+- [x] Ensure new campaign requests remain unpaid until wallet or coupon payment is explicitly applied.
+- [x] Add admin-configurable payment links, wallet funding records, coupon generation, and coupon redemption.
+- [x] Add up-to-30-second voice upload with administrator audio review and playback controls.
+- [x] Validate shared changes across standard-user and administrator sessions without changing unrelated functionality.
+- [x] Harden stored voice URL validation, accepted client audio MIME checks, and review-schedule display.
+- [x] Remove temporary validation payment, campaign, and coupon records and restore the test account to a standard user.
+- [x] Run a final cross-role validation of temporary geography and payment-link updates, then remove only the validation records.
+- [x] Verify temporary geography add, reach update, and removal are reflected in the standard-user campaign area list after admin changes.
+- [x] Prevent reach estimates from being overwritten while an administrator types by committing validated reach edits deliberately.
+- [x] Verify a temporary administrator payment link appears in a standard-user wallet, creates only a pending intent, and is then removed.

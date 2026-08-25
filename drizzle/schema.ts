@@ -52,6 +52,89 @@ export const workspaceSessions = mysqlTable("workspaceSessions", {
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
 
+/** Shared administrator-managed campaign geography and aggregate reach. */
+export const campaignStates = mysqlTable("campaignStates", {
+  id: int("id").autoincrement().primaryKey(),
+  name: varchar("name", { length: 120 }).notNull().unique(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+export const campaignLgas = mysqlTable("campaignLgas", {
+  id: int("id").autoincrement().primaryKey(),
+  stateId: int("stateId").notNull(),
+  name: varchar("name", { length: 120 }).notNull(),
+  estimatedReach: int("estimatedReach").notNull().default(0),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+/** One account balance per registered workspace. Amounts are stored in naira. */
+export const workspaceWallets = mysqlTable("workspaceWallets", {
+  id: int("id").autoincrement().primaryKey(),
+  accountId: int("accountId").notNull().unique(),
+  balance: int("balance").notNull().default(0),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+export const walletTransactions = mysqlTable("walletTransactions", {
+  id: int("id").autoincrement().primaryKey(),
+  accountId: int("accountId").notNull(),
+  amount: int("amount").notNull(),
+  type: mysqlEnum("type", ["online_payment", "coupon_credit", "campaign_debit", "admin_adjustment"]).notNull(),
+  status: mysqlEnum("status", ["pending", "confirmed", "void"]).notNull().default("pending"),
+  reference: varchar("reference", { length: 128 }).notNull().unique(),
+  note: varchar("note", { length: 280 }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+/** Administrator-generated prepaid coupon codes for controlled wallet funding. */
+export const walletCoupons = mysqlTable("walletCoupons", {
+  id: int("id").autoincrement().primaryKey(),
+  code: varchar("code", { length: 64 }).notNull().unique(),
+  amount: int("amount").notNull(),
+  status: mysqlEnum("status", ["active", "redeemed", "void"]).notNull().default("active"),
+  createdByAccountId: int("createdByAccountId").notNull(),
+  redeemedByAccountId: int("redeemedByAccountId"),
+  redeemedAt: timestamp("redeemedAt"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+/** Singleton configurable payment destination. It never marks a payment paid by itself. */
+export const paymentSettings = mysqlTable("paymentSettings", {
+  id: int("id").autoincrement().primaryKey(),
+  paymentLink: varchar("paymentLink", { length: 1024 }),
+  updatedByAccountId: int("updatedByAccountId"),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+/** User-submitted campaign requests and optional securely stored voice-recording metadata. */
+export const workspaceCampaigns = mysqlTable("workspaceCampaigns", {
+  id: int("id").autoincrement().primaryKey(),
+  accountId: int("accountId").notNull(),
+  type: mysqlEnum("type", ["SMS", "Voice"]).notNull(),
+  stateId: int("stateId").notNull(),
+  lgaId: int("lgaId").notNull(),
+  requestedQuantity: int("requestedQuantity").notNull(),
+  amount: int("amount").notNull(),
+  senderId: varchar("senderId", { length: 32 }),
+  message: text("message"),
+  dedicatedNumber: mysqlEnum("dedicatedNumber", ["yes", "no"]).notNull().default("no"),
+  audioKey: varchar("audioKey", { length: 512 }),
+  audioUrl: varchar("audioUrl", { length: 1024 }),
+  audioDurationSeconds: int("audioDurationSeconds"),
+  paymentStatus: mysqlEnum("paymentStatus", ["unpaid", "pending_online", "paid"]).notNull().default("unpaid"),
+  reviewStatus: mysqlEnum("reviewStatus", ["not_submitted", "pending_review", "approved", "rejected"]).notNull().default("not_submitted"),
+  deliveryStatus: mysqlEnum("deliveryStatus", ["not_scheduled", "scheduled", "completed"]).notNull().default("not_scheduled"),
+  scheduledFor: timestamp("scheduledFor"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
 export type WorkspaceAccount = typeof workspaceAccounts.$inferSelect;
 export type InsertWorkspaceAccount = typeof workspaceAccounts.$inferInsert;
 export type WorkspaceSession = typeof workspaceSessions.$inferSelect;
+export type CampaignState = typeof campaignStates.$inferSelect;
+export type CampaignLga = typeof campaignLgas.$inferSelect;
+export type WorkspaceWallet = typeof workspaceWallets.$inferSelect;
+export type WalletTransaction = typeof walletTransactions.$inferSelect;
+export type WalletCoupon = typeof walletCoupons.$inferSelect;
+export type WorkspaceCampaign = typeof workspaceCampaigns.$inferSelect;
