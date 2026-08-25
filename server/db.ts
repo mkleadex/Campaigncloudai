@@ -1,6 +1,6 @@
-import { eq } from "drizzle-orm";
+import { and, eq, gt } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
-import { InsertUser, users } from "../drizzle/schema";
+import { InsertUser, InsertWorkspaceAccount, WorkspaceAccount, users, workspaceAccounts, workspaceSessions } from "../drizzle/schema";
 import { ENV } from './_core/env';
 
 let _db: ReturnType<typeof drizzle> | null = null;
@@ -89,4 +89,48 @@ export async function getUserByOpenId(openId: string) {
   return result.length > 0 ? result[0] : undefined;
 }
 
-// TODO: add feature queries here as your schema grows.
+export async function getWorkspaceAccountByEmail(email: string) {
+  const db = await getDb();
+  if (!db) throw new Error("Workspace database is unavailable.");
+  const result = await db.select().from(workspaceAccounts).where(eq(workspaceAccounts.email, email)).limit(1);
+  return result[0];
+}
+
+export async function createWorkspaceAccount(account: InsertWorkspaceAccount) {
+  const db = await getDb();
+  if (!db) throw new Error("Workspace database is unavailable.");
+  const result = await db.insert(workspaceAccounts).values(account);
+  const id = Number(result[0].insertId);
+  const created = await db.select().from(workspaceAccounts).where(eq(workspaceAccounts.id, id)).limit(1);
+  return created[0] as WorkspaceAccount;
+}
+
+export async function touchWorkspaceAccount(accountId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Workspace database is unavailable.");
+  await db.update(workspaceAccounts).set({ lastSignedIn: new Date() }).where(eq(workspaceAccounts.id, accountId));
+}
+
+export async function createWorkspaceSession(accountId: number, tokenHash: string, expiresAt: Date) {
+  const db = await getDb();
+  if (!db) throw new Error("Workspace database is unavailable.");
+  await db.insert(workspaceSessions).values({ accountId, tokenHash, expiresAt });
+}
+
+export async function getWorkspaceAccountForSession(tokenHash: string) {
+  const db = await getDb();
+  if (!db) throw new Error("Workspace database is unavailable.");
+  const result = await db
+    .select({ account: workspaceAccounts })
+    .from(workspaceSessions)
+    .innerJoin(workspaceAccounts, eq(workspaceSessions.accountId, workspaceAccounts.id))
+    .where(and(eq(workspaceSessions.tokenHash, tokenHash), gt(workspaceSessions.expiresAt, new Date())))
+    .limit(1);
+  return result[0]?.account;
+}
+
+export async function deleteWorkspaceSession(tokenHash: string) {
+  const db = await getDb();
+  if (!db) throw new Error("Workspace database is unavailable.");
+  await db.delete(workspaceSessions).where(eq(workspaceSessions.tokenHash, tokenHash));
+}

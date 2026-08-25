@@ -28,3 +28,7 @@
 - [x] Replace name-dependent recipient fields with a reusable office-based addressee and salutation.
 - [x] Update the letter guidance for delivery when no personal recipient name is known.
 - [x] Verify and export the reusable generic version of the letter.
+- [x] Review the browser-local authentication implementation and existing full-stack account capabilities.
+- [x] Design a persistent password-hash and secure session approach for cross-browser dashboard access.
+- [x] Implement server-backed registration, login, session restoration, and administrator continuity.
+- [x] Validate registration and returning-user login from a clean browser session.

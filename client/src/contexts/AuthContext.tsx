@@ -1,7 +1,6 @@
-/**
- * Quiet Infrastructure local-access layer: browser-only workspace persistence
- * for the interactive prototype. Production authentication requires a backend.
- */
+/** Server-backed workspace access with an automatic one-time legacy-browser migration. */
+import { trpc } from "@/lib/trpc";
+import { TRPCClientError } from "@trpc/client";
 import { createContext, ReactNode, useContext, useMemo, useState } from "react";
 
 export type WorkspaceAccount = {
@@ -9,8 +8,11 @@ export type WorkspaceAccount = {
   organization: string;
   email: string;
   phone: string;
-  password: string;
+  role: "user" | "admin";
 };
+
+type WorkspaceRegistration = Omit<WorkspaceAccount, "role"> & { password: string };
+type LegacyWorkspaceAccount = Omit<WorkspaceRegistration, "role">;
 
 const ADMIN_EMAIL = "muhammadkabir11111@gmail.com";
 
@@ -20,60 +22,90 @@ type AuthContextValue = {
   workspace: WorkspaceAccount | null;
   isAdmin: boolean;
   ready: boolean;
-  createWorkspace: (workspace: WorkspaceAccount) => AuthResult;
-  signIn: (email: string, password: string) => AuthResult;
-  signOut: () => void;
+  createWorkspace: (workspace: WorkspaceRegistration) => Promise<AuthResult>;
+  signIn: (email: string, password: string) => Promise<AuthResult>;
+  signOut: () => Promise<void>;
 };
 
 const ACCOUNT_KEY = "campaigncloud.workspace.account.v1";
 const SESSION_KEY = "campaigncloud.workspace.session.v1";
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
-function readAccount() {
+function readLegacyAccount() {
   try {
     const stored = window.localStorage.getItem(ACCOUNT_KEY);
-    return stored ? (JSON.parse(stored) as WorkspaceAccount) : null;
+    return stored ? (JSON.parse(stored) as LegacyWorkspaceAccount) : null;
   } catch {
     return null;
   }
 }
 
-function hasSession() {
+function clearLegacyAccount() {
   try {
-    return window.localStorage.getItem(SESSION_KEY) === "active";
+    window.localStorage.removeItem(ACCOUNT_KEY);
+    window.localStorage.removeItem(SESSION_KEY);
   } catch {
-    return false;
+    // Storage is only used for migration compatibility.
   }
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [account, setAccount] = useState<WorkspaceAccount | null>(() => readAccount());
-  const [workspace, setWorkspace] = useState<WorkspaceAccount | null>(() => hasSession() ? readAccount() : null);
+  const utils = trpc.useUtils();
+  const [legacyAccount] = useState<LegacyWorkspaceAccount | null>(() => readLegacyAccount());
+  const session = trpc.workspaceAuth.me.useQuery(undefined, { retry: false, staleTime: 60_000 });
+  const register = trpc.workspaceAuth.register.useMutation();
+  const login = trpc.workspaceAuth.login.useMutation();
+  const logout = trpc.workspaceAuth.logout.useMutation();
+  const [workspaceOverride, setWorkspaceOverride] = useState<WorkspaceAccount | null | undefined>(undefined);
+  const workspace = workspaceOverride === undefined ? session.data ?? null : workspaceOverride;
+
+  async function refreshSession() {
+    const account = await utils.workspaceAuth.me.fetch();
+    setWorkspaceOverride(account ?? null);
+    return account;
+  }
 
   const value = useMemo<AuthContextValue>(() => ({
     workspace,
-    isAdmin: workspace?.email.trim().toLowerCase() === ADMIN_EMAIL,
-    ready: true,
-    createWorkspace: (newAccount) => {
-      if (account) return { ok: false, message: "A workspace already exists in this browser. Please sign in instead." };
-      window.localStorage.setItem(ACCOUNT_KEY, JSON.stringify(newAccount));
-      window.localStorage.setItem(SESSION_KEY, "active");
-      setAccount(newAccount);
-      setWorkspace(newAccount);
-      return { ok: true, message: "Workspace created. You are now signed in." };
+    isAdmin: workspace?.role === "admin",
+    ready: !session.isLoading,
+    createWorkspace: async (newAccount) => {
+      try {
+        const account = await register.mutateAsync(newAccount);
+        clearLegacyAccount();
+        setWorkspaceOverride(account);
+        await utils.workspaceAuth.me.invalidate();
+        return { ok: true, message: `Workspace created. Welcome, ${account.fullName.split(" ")[0]}.` };
+      } catch (error) {
+        return { ok: false, message: error instanceof TRPCClientError ? error.message : "Unable to create the workspace. Please try again." };
+      }
     },
-    signIn: (email, password) => {
-      if (!account) return { ok: false, message: "No workspace is stored in this browser yet. Create a workspace first." };
-      if (account.email.toLowerCase() !== email.trim().toLowerCase() || account.password !== password) return { ok: false, message: "That email or password does not match the saved workspace." };
-      window.localStorage.setItem(SESSION_KEY, "active");
-      setWorkspace(account);
-      return { ok: true, message: `Welcome back, ${account.fullName.split(" ")[0]}.` };
+    signIn: async (email, password) => {
+      try {
+        const account = await login.mutateAsync({ email, password });
+        setWorkspaceOverride(account);
+        await utils.workspaceAuth.me.invalidate();
+        return { ok: true, message: `Welcome back, ${account.fullName.split(" ")[0]}.` };
+      } catch (error) {
+        const matchesLegacy = legacyAccount?.email.trim().toLowerCase() === email.trim().toLowerCase() && legacyAccount.password === password;
+        if (matchesLegacy) {
+          try {
+            const account = await register.mutateAsync({ ...legacyAccount, email: legacyAccount.email.trim() });
+            clearLegacyAccount();
+            setWorkspaceOverride(account);
+            await utils.workspaceAuth.me.invalidate();
+            return { ok: true, message: `Your existing workspace is now secured for cross-browser access. Welcome back, ${account.fullName.split(" ")[0]}.` };
+          } catch (migrationError) {
+            return { ok: false, message: migrationError instanceof TRPCClientError ? migrationError.message : "Unable to secure the existing workspace online." };
+          }
+        }
+        return { ok: false, message: error instanceof TRPCClientError ? error.message : "Unable to sign in. Please try again." };
+      }
     },
-    signOut: () => {
-      window.localStorage.removeItem(SESSION_KEY);
-      setWorkspace(null);
+    signOut: async () => {
+      try { await logout.mutateAsync(); } finally { setWorkspaceOverride(null); await utils.workspaceAuth.me.invalidate(); }
     },
-  }), [account, workspace]);
+  }), [legacyAccount, login, logout, refreshSession, register, session.isLoading, utils.workspaceAuth.me, workspace]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

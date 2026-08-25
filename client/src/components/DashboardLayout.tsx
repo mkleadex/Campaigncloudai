@@ -64,8 +64,8 @@ export default function DashboardLayout({ children, title, eyebrow = "Workspace"
     if (ready && !workspace) setLocation("/login");
   }, [ready, setLocation, workspace]);
 
-  function handleSignOut() {
-    signOut();
+  async function handleSignOut() {
+    await signOut();
     setLocation("/login");
   }
 

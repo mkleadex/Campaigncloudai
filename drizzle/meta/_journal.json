@@ -1,5 +1,13 @@
 {
   "version": "7",
   "dialect": "mysql",
-  "entries": []
+  "entries": [
+    {
+      "idx": 0,
+      "version": "5",
+      "when": 1787664282684,
+      "tag": "0000_wakeful_enchantress",
+      "breakpoints": true
+    }
+  ]
 }
