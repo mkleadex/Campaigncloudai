@@ -1,15 +1,16 @@
 /**
- * HollaTags-powered Manual SMS. Recipient lists stay in request memory only:
- * persistence contains campaign aggregates, masked delivery details, and no raw
- * customer recipient list. Every provider batch has an idempotency UUID.
+ * HollaTags-powered Manual SMS. Recipient lists are kept in request memory for
+ * sending and encrypted at rest only for the submitting customer's CSV report.
+ * Shared/admin records retain aggregates and masked delivery details only.
  */
 import type { Request, Response } from "express";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { randomBytes, randomUUID } from "node:crypto";
-import { manualSmsCampaigns, manualSmsDeliveryReports, manualSmsPollingSettings, manualSmsPricing, manualSmsProviderBatches, walletTransactions, workspaceWallets } from "../drizzle/schema";
+import { manualSmsCampaigns, manualSmsDeliveryReports, manualSmsPollingSettings, manualSmsPricing, manualSmsProviderBatches, manualSmsRecipientRecords, walletTransactions, workspaceWallets } from "../drizzle/schema";
 import { getDb } from "./db";
 import { ENV } from "./_core/env";
 import { sdk } from "./_core/sdk";
+import { encryptManualSmsRecipient, manualSmsRecipientLookupHash } from "./manualSmsRecipientCrypto";
 
 const HOLLATAGS_SEND = "https://sms.hollatags.com/api/send";
 const HOLLATAGS_REPORT = "https://sms.hollatags.com/api/report/";
@@ -17,8 +18,8 @@ const PROVIDER = "hollatags";
 const PROVIDER_BATCH_SIZE = 500;
 const MAX_RECIPIENTS_PER_CAMPAIGN = 5_000;
 
-type HollaRecipient = { number: string; masked: string };
-type ParsedProviderResponse = { accepted: HollaRecipient[]; messageIds: Array<{ recipientMasked: string; providerMessageId: string }>; response: string; error: string | null };
+type HollaRecipient = { number: string; masked: string; lookupHash: string };
+type ParsedProviderResponse = { accepted: HollaRecipient[]; messageIds: Array<{ recipientMasked: string; recipientLookupHash: string; providerMessageId: string }>; response: string; error: string | null };
 const inProgressDeliveryStatuses = new Set(["SUBMITTED", "SUBMIT", "ACCEPTED", "ACCEPTD", "PENDING", "PROCESSING", "PROCESSED"]);
 
 function secureToken() {
@@ -42,7 +43,7 @@ export function normalizeManualRecipients(value: string) {
     if (!raw) continue;
     const normalized = /^0\d{10}$/.test(raw) ? `234${raw.slice(1)}` : raw;
     if (!/^\d{8,15}$/.test(normalized)) throw new Error(`Invalid phone number format: ${item}. Use international format such as 2348030000000.`);
-    unique.set(normalized, { number: normalized, masked: maskManualRecipient(normalized) });
+    unique.set(normalized, { number: normalized, masked: maskManualRecipient(normalized), lookupHash: manualSmsRecipientLookupHash(normalized) });
   }
   const recipients = Array.from(unique.values());
   if (!recipients.length) throw new Error("Enter at least one recipient phone number.");
@@ -90,7 +91,7 @@ export function parseHollaTagsSubmissionResponse(response: string, recipients: H
   const recipientByNumber = new Map(recipients.map((item) => [item.number, item]));
   const messageIds = trimmed.split("~").map((entry) => entry.split(",").map((part) => part.trim())).flatMap(([recipient, providerMessageId]) => {
     const match = recipientByNumber.get(recipient);
-    return match && providerMessageId ? [{ recipientMasked: match.masked, providerMessageId }] : [];
+    return match && providerMessageId ? [{ recipientMasked: match.masked, recipientLookupHash: match.lookupHash, providerMessageId }] : [];
   });
   if (messageIds.length) return { accepted: recipients.filter((item) => messageIds.some((entry) => entry.recipientMasked === item.masked)), messageIds, response: safeResponse, error: null };
   return { accepted: [], messageIds: [], response: safeResponse, error: "HollaTags returned an unrecognized submission response." };
@@ -215,6 +216,7 @@ export async function submitManualSmsCampaign(input: { accountId: number; recipi
     if (Number(walletDebit[0].affectedRows ?? 0) !== 1) throw new Error("Your available wallet balance is not enough for this Manual SMS campaign.");
     const campaign = await tx.insert(manualSmsCampaigns).values({ accountId: input.accountId, senderId, message, recipientCount: recipients.length, messagePages, pricePerPage: pricing.pricePerPage, amount, consentConfirmed: "yes", status: "processing" });
     const campaignId = Number(campaign[0].insertId);
+    await tx.insert(manualSmsRecipientRecords).values(recipients.map((recipient) => ({ accountId: input.accountId, manualSmsCampaignId: campaignId, recipientMasked: recipient.masked, recipientLookupHash: recipient.lookupHash, recipientCiphertext: encryptManualSmsRecipient(recipient.number), submissionStatus: "PENDING" })));
     await tx.insert(walletTransactions).values({ accountId: input.accountId, manualSmsCampaignId: campaignId, amount: -amount, type: "manual_sms_debit", status: "confirmed", reference: `MSMS-${campaignId}-${randomBytes(6).toString("hex").toUpperCase()}`, provider: PROVIDER, note: `Manual SMS reserved for ${recipients.length} recipients × ${messagePages} page${messagePages === 1 ? "" : "s"}` });
     return campaignId;
   });
@@ -228,19 +230,26 @@ export async function submitManualSmsCampaign(input: { accountId: number; recipi
     const callbackToken = secureToken();
     const batchResult = await db.insert(manualSmsProviderBatches).values({ manualSmsCampaignId: campaignResult, batchIndex, recipientCount: batchRecipients.length, messageUuid, callbackToken, status: "pending" });
     const batchId = Number(batchResult[0].insertId);
+    await db.update(manualSmsRecipientRecords).set({ manualSmsProviderBatchId: batchId }).where(and(eq(manualSmsRecipientRecords.manualSmsCampaignId, campaignResult), inArray(manualSmsRecipientRecords.recipientLookupHash, batchRecipients.map((recipient) => recipient.lookupHash))));
     try {
       const provider = await hollaTagsSend({ senderId, recipients: batchRecipients, message, callbackUrl: `${input.origin}/api/manual-sms/dlr/${callbackToken}`, messageUuid });
       if (provider.error) {
         failedDetail = provider.error;
         await db.update(manualSmsProviderBatches).set({ status: "failed", providerResponse: provider.response }).where(eq(manualSmsProviderBatches.id, batchId));
+        await db.update(manualSmsRecipientRecords).set({ submissionStatus: "FAILED" }).where(eq(manualSmsRecipientRecords.manualSmsProviderBatchId, batchId));
         break;
       }
       acceptedCount += provider.accepted.length;
       await db.update(manualSmsProviderBatches).set({ status: "accepted", acceptedRecipientCount: provider.accepted.length, providerResponse: provider.response, submittedAt: new Date() }).where(eq(manualSmsProviderBatches.id, batchId));
-      if (provider.messageIds.length) await db.insert(manualSmsDeliveryReports).values(provider.messageIds.map((entry) => ({ manualSmsProviderBatchId: batchId, providerMessageId: entry.providerMessageId, recipientMasked: entry.recipientMasked, status: "SUBMITTED" })));
+      if (provider.accepted.length) await db.update(manualSmsRecipientRecords).set({ submissionStatus: "ACCEPTED" }).where(and(eq(manualSmsRecipientRecords.manualSmsProviderBatchId, batchId), inArray(manualSmsRecipientRecords.recipientLookupHash, provider.accepted.map((recipient) => recipient.lookupHash))));
+      if (provider.messageIds.length) {
+        await db.insert(manualSmsDeliveryReports).values(provider.messageIds.map((entry) => ({ manualSmsProviderBatchId: batchId, providerMessageId: entry.providerMessageId, recipientMasked: entry.recipientMasked, status: "SUBMITTED" })));
+        await Promise.all(provider.messageIds.map((entry) => db.update(manualSmsRecipientRecords).set({ providerMessageId: entry.providerMessageId, submissionStatus: "SUBMITTED" }).where(and(eq(manualSmsRecipientRecords.manualSmsProviderBatchId, batchId), eq(manualSmsRecipientRecords.recipientLookupHash, entry.recipientLookupHash)))));
+      }
     } catch (error) {
       failedDetail = error instanceof Error ? error.message : "The Manual SMS provider could not be reached.";
       await db.update(manualSmsProviderBatches).set({ status: "failed", providerResponse: failedDetail }).where(eq(manualSmsProviderBatches.id, batchId));
+      await db.update(manualSmsRecipientRecords).set({ submissionStatus: "FAILED" }).where(eq(manualSmsRecipientRecords.manualSmsProviderBatchId, batchId));
       break;
     }
   }
@@ -250,6 +259,7 @@ export async function submitManualSmsCampaign(input: { accountId: number; recipi
   const finalStatus = acceptedCount === recipients.length ? "submitted" : acceptedCount > 0 ? "partial" : "failed";
   await db.transaction(async (tx) => {
     await tx.update(manualSmsCampaigns).set({ status: finalStatus, statusDetail: failedDetail }).where(eq(manualSmsCampaigns.id, campaignResult));
+    await tx.update(manualSmsRecipientRecords).set({ submissionStatus: "NOT_ACCEPTED" }).where(and(eq(manualSmsRecipientRecords.manualSmsCampaignId, campaignResult), eq(manualSmsRecipientRecords.submissionStatus, "PENDING")));
     if (refundAmount > 0) {
       await tx.update(workspaceWallets).set({ balance: sql`${workspaceWallets.balance} + ${refundAmount}` }).where(eq(workspaceWallets.accountId, input.accountId));
       await tx.insert(walletTransactions).values({ accountId: input.accountId, manualSmsCampaignId: campaignResult, amount: refundAmount, type: "manual_sms_refund", status: "confirmed", reference: `MSMS-R-${campaignResult}-${randomBytes(6).toString("hex").toUpperCase()}`, provider: PROVIDER, note: `Manual SMS refund for ${recipients.length - acceptedCount} unaccepted recipients` });

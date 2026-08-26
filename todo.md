@@ -154,3 +154,11 @@
 - [x] Add administrator-managed training video guidance with title, description, safe video link/embed support, activation controls, and a user dashboard entry point.
 - [x] Add migration, access-control, registration security, campaign-input, training-video, unit, and browser regression validation; clean controlled test data afterward.
 - [x] Confirm the final release contains no email-verification interface, token storage, or external email-delivery dependency.
+- [x] Make AM/PM unambiguous in standard and urgent campaign scheduling while preserving the existing Africa/Lagos schedule validation.
+- [x] Allow users to cancel or delete only their own unpaid, not-submitted campaign requests; retain paid, reviewed, and completed records.
+- [x] Add a dedicated Manual SMS history navigation/dashboard entry with labelled Start date and End date filters and delivery-status selection.
+- [x] Add administrator filtering and sorting to prioritise urgent campaign requests without weakening payment or review controls.
+- [x] Track each user’s completion of the active training video and display its progress on the user dashboard.
+- [x] Provide customer-owned, recipient-level Manual SMS CSV reports with one row per recipient and full phone numbers protected by encryption at rest and strict account-scoped access.
+- [x] Keep raw recipient numbers unavailable to administrators, aggregate reporting, notifications, logs, and other users; add regression coverage for the privacy boundary.
+- [x] Add migrations, unit tests, browser checks, controlled-data cleanup, and sole-administrator verification for this release.

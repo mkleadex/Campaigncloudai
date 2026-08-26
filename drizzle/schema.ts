@@ -156,7 +156,22 @@ export const manualSmsProviderBatches = mysqlTable("manualSmsProviderBatches", {
   submittedAt: timestamp("submittedAt"),
 });
 
-/** Delivery reports retain only masked recipient identifiers, never recipient-level numbers. */
+/** Encrypted recipient values used only for an owning customer's recipient-level CSV report. */
+export const manualSmsRecipientRecords = mysqlTable("manualSmsRecipientRecords", {
+  id: int("id").autoincrement().primaryKey(),
+  accountId: int("accountId").notNull(),
+  manualSmsCampaignId: int("manualSmsCampaignId").notNull(),
+  manualSmsProviderBatchId: int("manualSmsProviderBatchId"),
+  providerMessageId: varchar("providerMessageId", { length: 128 }).unique(),
+  recipientMasked: varchar("recipientMasked", { length: 24 }).notNull(),
+  recipientLookupHash: varchar("recipientLookupHash", { length: 64 }).notNull(),
+  recipientCiphertext: text("recipientCiphertext").notNull(),
+  submissionStatus: varchar("submissionStatus", { length: 40 }).notNull().default("PENDING"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+/** Delivery reports retain only masked recipient identifiers; raw values live encrypted in the owner-scoped record above. */
 export const manualSmsDeliveryReports = mysqlTable("manualSmsDeliveryReports", {
   id: int("id").autoincrement().primaryKey(),
   manualSmsProviderBatchId: int("manualSmsProviderBatchId").notNull(),
@@ -265,6 +280,15 @@ export const trainingGuidance = mysqlTable("trainingGuidance", {
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
 
+/** One completed training-video record per customer and published guidance version. */
+export const trainingVideoProgress = mysqlTable("trainingVideoProgress", {
+  id: int("id").autoincrement().primaryKey(),
+  accountId: int("accountId").notNull(),
+  trainingGuidanceId: int("trainingGuidanceId").notNull(),
+  completedAt: timestamp("completedAt").defaultNow().notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
 /** User-submitted campaign requests and optional securely stored voice-recording metadata. */
 export const workspaceCampaigns = mysqlTable("workspaceCampaigns", {
   id: int("id").autoincrement().primaryKey(),
@@ -304,9 +328,11 @@ export type ManualSmsPricing = typeof manualSmsPricing.$inferSelect;
 export type ManualSmsPollingSettings = typeof manualSmsPollingSettings.$inferSelect;
 export type ManualSmsCampaign = typeof manualSmsCampaigns.$inferSelect;
 export type ManualSmsProviderBatch = typeof manualSmsProviderBatches.$inferSelect;
+export type ManualSmsRecipientRecord = typeof manualSmsRecipientRecords.$inferSelect;
 export type ManualSmsDeliveryReport = typeof manualSmsDeliveryReports.$inferSelect;
 export type WalletTransaction = typeof walletTransactions.$inferSelect;
 export type PaymentWebhookEvent = typeof paymentWebhookEvents.$inferSelect;
 export type WalletCoupon = typeof walletCoupons.$inferSelect;
 export type TrainingGuidance = typeof trainingGuidance.$inferSelect;
+export type TrainingVideoProgress = typeof trainingVideoProgress.$inferSelect;
 export type WorkspaceCampaign = typeof workspaceCampaigns.$inferSelect;

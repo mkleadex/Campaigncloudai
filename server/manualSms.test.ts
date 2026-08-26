@@ -41,7 +41,10 @@ describe("Manual SMS input safeguards", () => {
     const accepted = parseHollaTagsSubmissionResponse("2348030000000,msg-001~2348012345678,msg-002", recipients);
     expect(accepted.error).toBeNull();
     expect(accepted.accepted).toHaveLength(2);
-    expect(accepted.messageIds).toEqual([{ recipientMasked: "23480••••000", providerMessageId: "msg-001" }, { recipientMasked: "23480••••678", providerMessageId: "msg-002" }]);
+    expect(accepted.messageIds).toEqual(expect.arrayContaining([
+      expect.objectContaining({ recipientMasked: "23480••••000", providerMessageId: "msg-001", recipientLookupHash: expect.stringMatching(/^[a-f0-9]{64}$/) }),
+      expect.objectContaining({ recipientMasked: "23480••••678", providerMessageId: "msg-002", recipientLookupHash: expect.stringMatching(/^[a-f0-9]{64}$/) }),
+    ]));
     expect(accepted.response).not.toContain("2348030000000");
     const rejected = parseHollaTagsSubmissionResponse("error_credit", recipients);
     expect(rejected.accepted).toHaveLength(0);

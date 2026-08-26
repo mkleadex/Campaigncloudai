@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { campaignLgas, campaignPricingTiers, campaignStates, dedicatedCampaignNumbers, trainingGuidance, walletTransactions, workspaceAccounts, workspaceCampaigns, workspaceNotifications, workspaceSessions, workspaceWallets } from "../drizzle/schema";
+import { campaignLgas, campaignPricingTiers, campaignStates, dedicatedCampaignNumbers, trainingGuidance, trainingVideoProgress, walletTransactions, workspaceAccounts, workspaceCampaigns, workspaceNotifications, workspaceSessions, workspaceWallets } from "../drizzle/schema";
 import { getDb } from "./db";
 import { appRouter } from "./routers";
 import type { TrpcContext } from "./_core/context";
@@ -35,6 +35,10 @@ describe.runIf(Boolean(process.env.DATABASE_URL))("administrator operational con
       await caller.workspace.admin.saveTrainingGuidance({ title: "QA campaign guide", description: "A safe training guide for normal SMS, Manual SMS, and Voice campaigns.", videoUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", active: "yes" });
       const overviewWithGuidance = await userCaller.workspace.overview();
       expect(overviewWithGuidance.trainingGuidance).toMatchObject({ title: "QA campaign guide", active: "yes", videoUrl: "https://www.youtube.com/embed/dQw4w9WgXcQ" });
+      if (!overviewWithGuidance.trainingGuidance) throw new Error("Expected active training guidance.");
+      await userCaller.workspace.markTrainingGuidanceComplete({ guidanceId: overviewWithGuidance.trainingGuidance.id });
+      const completedGuidance = await userCaller.workspace.overview();
+      expect(completedGuidance.trainingGuidance?.completedAt).toBeInstanceOf(Date);
       await expect(userCaller.workspace.admin.saveTrainingGuidance({ title: "Blocked write", description: "A standard user must not be able to replace the published campaign guidance.", videoUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", active: "yes" })).rejects.toThrow("Administrator access is required");
 
       const overview = await userCaller.workspace.overview();
@@ -112,6 +116,7 @@ describe.runIf(Boolean(process.env.DATABASE_URL))("administrator operational con
     } finally {
       await db.delete(trainingGuidance);
       if (originalTrainingGuidance.length) await db.insert(trainingGuidance).values(originalTrainingGuidance);
+      await db.delete(trainingVideoProgress).where(eq(trainingVideoProgress.accountId, userId));
       await db.delete(workspaceCampaigns).where(eq(workspaceCampaigns.accountId, userId));
       await db.delete(workspaceNotifications).where(eq(workspaceNotifications.recipientAccountId, userId));
       await db.delete(walletTransactions).where(eq(walletTransactions.accountId, userId));

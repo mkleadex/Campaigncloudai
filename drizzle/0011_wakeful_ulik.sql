@@ -1,0 +1,1 @@
+ALTER TABLE `manualSmsRecipientRecords` ADD `recipientLookupHash` varchar(64) NOT NULL;

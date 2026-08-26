@@ -3,10 +3,10 @@
  * so administrator changes are reflected for every signed-in workspace user.
  */
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
-import { campaignLgas, campaignPricingTiers, campaignStates, dashboardShortcutPreferences, dedicatedCampaignNumbers, manualSmsCampaigns, manualSmsDeliveryReports, manualSmsPricing, manualSmsProviderBatches, manualSmsReportPresets, paymentSettings, paymentWebhookEvents, trainingGuidance, walletCoupons, walletTransactions, workspaceAccounts, workspaceCampaigns, workspaceNotifications, workspaceSessions, workspaceWallets } from "../drizzle/schema";
+import { campaignLgas, campaignPricingTiers, campaignStates, dashboardShortcutPreferences, dedicatedCampaignNumbers, manualSmsCampaigns, manualSmsDeliveryReports, manualSmsPricing, manualSmsProviderBatches, manualSmsRecipientRecords, manualSmsReportPresets, paymentSettings, paymentWebhookEvents, trainingGuidance, trainingVideoProgress, walletCoupons, walletTransactions, workspaceAccounts, workspaceCampaigns, workspaceNotifications, workspaceSessions, workspaceWallets } from "../drizzle/schema";
 import { getDb, getWorkspaceAccountForSession } from "./db";
 import { storagePut } from "./storage";
 import { hashSessionToken, WORKSPACE_SESSION_COOKIE } from "./workspaceAuth";
@@ -14,6 +14,7 @@ import { publicProcedure, router } from "./_core/trpc";
 import type { TrpcContext } from "./_core/context";
 import { createBolddCheckout, newBolddReference } from "./bolddPayments";
 import { getManualSmsPricing, pollManualSmsDeliveryReports, submitManualSmsCampaign } from "./manualSms";
+import { decryptManualSmsRecipient } from "./manualSmsRecipientCrypto";
 
 const campaignKind = z.enum(["SMS", "Voice"]);
 const paymentStatus = z.enum(["unpaid", "pending_online", "paid"]);
@@ -23,7 +24,7 @@ const campaignScheduleType = z.enum(["standard", "urgent"]);
 const storedAudioUrl = z.string().regex(/^\/manus-storage\/workspace-audio\/\d+\//, "Audio must be a stored workspace recording.");
 const reportPresetStatus = z.enum(["all", "undelivered", "pending", "delivered"]);
 const reportPresetDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a valid report date.").nullable().optional();
-const DASHBOARD_SHORTCUT_IDS = ["new-sms", "manual-sms", "new-voice", "campaigns", "wallet", "transactions"] as const;
+const DASHBOARD_SHORTCUT_IDS = ["new-sms", "manual-sms", "manual-sms-history", "new-voice", "campaigns", "wallet", "transactions"] as const;
 const dashboardShortcutId = z.enum(DASHBOARD_SHORTCUT_IDS);
 export const STANDARD_CAMPAIGN_LEAD_MS = 48 * 60 * 60 * 1_000;
 
@@ -225,6 +226,14 @@ async function latestTrainingGuidance(includeInactive = false) {
   return row && (includeInactive || row.active === "yes") ? row : null;
 }
 
+async function trainingGuidanceForAccount(accountId: number) {
+  const guidance = await latestTrainingGuidance();
+  if (!guidance) return null;
+  const db = await dbOrThrow();
+  const progress = (await db.select().from(trainingVideoProgress).where(and(eq(trainingVideoProgress.accountId, accountId), eq(trainingVideoProgress.trainingGuidanceId, guidance.id))).limit(1))[0] ?? null;
+  return { ...guidance, completedAt: progress?.completedAt ?? null };
+}
+
 async function campaignsFor(accountId: number, all = false) {
   const db = await dbOrThrow();
   const rows = all ? await db.select().from(workspaceCampaigns).orderBy(desc(workspaceCampaigns.createdAt)) : await db.select().from(workspaceCampaigns).where(eq(workspaceCampaigns.accountId, accountId)).orderBy(desc(workspaceCampaigns.createdAt));
@@ -277,6 +286,29 @@ async function manualSmsSummariesFor(accountId: number, all = false) {
   });
 }
 
+async function manualSmsRecipientExportFor(accountId: number, input: { campaignId?: number; startDate?: string; endDate?: string }) {
+  const db = await dbOrThrow();
+  const campaignRows = await db.select().from(manualSmsCampaigns).where(eq(manualSmsCampaigns.accountId, accountId)).orderBy(desc(manualSmsCampaigns.createdAt));
+  const start = input.startDate ? new Date(`${input.startDate}T00:00:00.000Z`) : null;
+  const end = input.endDate ? new Date(`${input.endDate}T23:59:59.999Z`) : null;
+  const eligibleCampaigns = campaignRows.filter((campaign) => (!input.campaignId || campaign.id === input.campaignId) && (!start || campaign.createdAt >= start) && (!end || campaign.createdAt <= end));
+  const campaignIds = eligibleCampaigns.map((campaign) => campaign.id);
+  if (!campaignIds.length) return { rows: [], legacyCampaignCount: 0 };
+  const [recipientRows, reports] = await Promise.all([
+    db.select().from(manualSmsRecipientRecords).where(and(eq(manualSmsRecipientRecords.accountId, accountId), inArray(manualSmsRecipientRecords.manualSmsCampaignId, campaignIds))),
+    db.select().from(manualSmsDeliveryReports),
+  ]);
+  const recipientCampaignIds = new Set(recipientRows.map((row) => row.manualSmsCampaignId));
+  return {
+    rows: recipientRows.map((record) => {
+      const campaign = eligibleCampaigns.find((item) => item.id === record.manualSmsCampaignId)!;
+      const report = record.providerMessageId ? reports.find((item) => item.providerMessageId === record.providerMessageId) ?? null : null;
+      return { campaignId: campaign.id, createdAt: campaign.createdAt, senderId: campaign.senderId, campaignStatus: campaign.status, recipient: decryptManualSmsRecipient(record.recipientCiphertext), submissionStatus: record.submissionStatus, deliveryStatus: report?.status ?? "", statusCode: report?.statusCode ?? "", operator: report?.operator ?? "", providerCost: report?.providerCost ?? "", completedAt: report?.completedAt ?? null };
+    }),
+    legacyCampaignCount: eligibleCampaigns.filter((campaign) => !recipientCampaignIds.has(campaign.id)).length,
+  };
+}
+
 async function walletFundingSummary() {
   const db = await dbOrThrow();
   const [accounts, wallets, transactions] = await Promise.all([
@@ -322,7 +354,7 @@ export const workspaceManagementRouter = router({
       manualSmsSummariesFor(account.id),
       (await dbOrThrow()).select().from(manualSmsReportPresets).where(eq(manualSmsReportPresets.accountId, account.id)).orderBy(desc(manualSmsReportPresets.updatedAt)).limit(30),
       shortcutPreferencesFor(account.id),
-      latestTrainingGuidance(),
+      trainingGuidanceForAccount(account.id),
     ]);
     return { geography, campaigns, transactions, paymentLink: link, wallet, notifications, dedicatedNumbers, pricingTiers, manualSmsPricing: manualSmsPricingRow, manualSmsCampaigns, reportPresets, shortcutPreferences, trainingGuidance: guidance, profile: { fullName: account.fullName, organization: account.organization, email: account.email, phone: account.phone, role: account.role, accessStatus: account.accessStatus } };
   }),
@@ -357,6 +389,15 @@ export const workspaceManagementRouter = router({
     const amount = input.requestedQuantity * pricing.effectiveRate + (input.type === "Voice" && requestDedicatedNumber ? 95_000 : 0);
     const result = await db.insert(workspaceCampaigns).values({ accountId: account.id, type: input.type, stateId: input.stateId, lgaId: input.lgaId, requestedQuantity: input.requestedQuantity, amount, senderId: input.senderId || null, message: input.message || null, dedicatedNumber: requestDedicatedNumber ? "yes" : "no", dedicatedNumberId: assignedNumberId, scheduledFor: schedule.scheduledFor, scheduleType: schedule.scheduleType, urgentReason: schedule.urgentReason, audioKey: input.audioKey || null, audioUrl: input.audioUrl || null, audioDurationSeconds: input.audioDurationSeconds ?? null, paymentStatus: "unpaid", reviewStatus: "not_submitted", deliveryStatus: "not_scheduled" });
     return { id: Number(result[0].insertId), amount, rate: pricing.effectiveRate, pricingTierId: pricing.tier.id, paymentStatus: "unpaid" as const };
+  }),
+  cancelUnpaidCampaign: publicProcedure.input(z.object({ campaignId: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
+    const account = await accountForRequest(ctx);
+    const db = await dbOrThrow();
+    const campaign = (await db.select().from(workspaceCampaigns).where(and(eq(workspaceCampaigns.id, input.campaignId), eq(workspaceCampaigns.accountId, account.id))).limit(1))[0];
+    if (!campaign) throw new TRPCError({ code: "NOT_FOUND", message: "Campaign request not found." });
+    if (campaign.paymentStatus !== "unpaid" || campaign.reviewStatus !== "not_submitted" || campaign.deliveryStatus !== "not_scheduled") throw new TRPCError({ code: "BAD_REQUEST", message: "Only unpaid campaign requests that have not entered review or delivery can be cancelled." });
+    await db.delete(workspaceCampaigns).where(and(eq(workspaceCampaigns.id, campaign.id), eq(workspaceCampaigns.accountId, account.id), eq(workspaceCampaigns.paymentStatus, "unpaid"), eq(workspaceCampaigns.reviewStatus, "not_submitted"), eq(workspaceCampaigns.deliveryStatus, "not_scheduled")));
+    return { success: true };
   }),
   uploadVoice: publicProcedure.input(z.object({ fileName: z.string().trim().min(1).max(180), contentType: z.enum(["audio/mpeg", "audio/wav", "audio/ogg", "audio/mp4", "audio/webm"]), dataUrl: z.string().min(30).max(20_000_000), durationSeconds: z.number().int().min(1).max(30) })).mutation(async ({ ctx, input }) => {
     const account = await accountForRequest(ctx);
@@ -424,6 +465,19 @@ export const workspaceManagementRouter = router({
     } catch (error) {
       throw new TRPCError({ code: "BAD_GATEWAY", message: error instanceof Error ? error.message : "Manual SMS delivery status could not be refreshed." });
     }
+  }),
+  manualSmsRecipientExport: publicProcedure.input(z.object({ campaignId: z.number().int().positive().optional(), startDate: reportPresetDate, endDate: reportPresetDate }).refine((input) => !input.startDate || !input.endDate || input.startDate <= input.endDate, { message: "Report start date cannot be after the end date." })).query(async ({ ctx, input }) => {
+    const account = await accountForRequest(ctx);
+    return manualSmsRecipientExportFor(account.id, { campaignId: input.campaignId, startDate: input.startDate ?? undefined, endDate: input.endDate ?? undefined });
+  }),
+  markTrainingGuidanceComplete: publicProcedure.input(z.object({ guidanceId: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
+    const account = await accountForRequest(ctx);
+    const guidance = await latestTrainingGuidance();
+    if (!guidance || guidance.id !== input.guidanceId) throw new TRPCError({ code: "NOT_FOUND", message: "This training video is no longer active." });
+    const db = await dbOrThrow();
+    const existing = (await db.select().from(trainingVideoProgress).where(and(eq(trainingVideoProgress.accountId, account.id), eq(trainingVideoProgress.trainingGuidanceId, guidance.id))).limit(1))[0];
+    if (!existing) await db.insert(trainingVideoProgress).values({ accountId: account.id, trainingGuidanceId: guidance.id });
+    return { completedAt: existing?.completedAt ?? new Date() };
   }),
   saveManualSmsReportPreset: publicProcedure.input(z.object({ presetId: z.number().int().positive().optional(), name: z.string().trim().min(2).max(80), statusFilter: reportPresetStatus, startDate: reportPresetDate, endDate: reportPresetDate }).refine((input) => !input.startDate || !input.endDate || input.startDate <= input.endDate, { message: "Report start date cannot be after the end date." })).mutation(async ({ ctx, input }) => {
     const account = await accountForRequest(ctx);
