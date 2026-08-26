@@ -30,6 +30,10 @@ type BolddVerification = {
 
 type BolddWebhookPayload = {
   event_type?: string;
+  paid_through?: string;
+  TrackingID?: string;
+  TrackingRef?: string;
+  Reference?: string;
   data?: {
     reference?: string;
     paid_through?: string;
@@ -53,7 +57,12 @@ function names(fullName: string) {
 
 export function webhookReference(payload: unknown) {
   const event = payload as BolddWebhookPayload;
-  return event?.data?.reference ?? event?.data?.TransDetails?.transref ?? null;
+  return event?.data?.reference ?? event?.data?.TransDetails?.transref ?? event?.TrackingID ?? event?.TrackingRef ?? event?.Reference ?? null;
+}
+
+export function webhookPaymentChannel(payload: unknown) {
+  const event = payload as BolddWebhookPayload;
+  return event?.data?.paid_through ?? event?.paid_through ?? null;
 }
 
 export function isVerifiedBolddPayment(response: BolddVerification, expectedReference: string | string[], expectedAmount: number) {
@@ -129,7 +138,7 @@ export async function processBolddWebhook(payload: unknown) {
   const event = payload as BolddWebhookPayload;
   const reference = webhookReference(payload);
   const eventType = event?.event_type?.toLowerCase() ?? null;
-  if (!reference || eventType !== "transactions" || event?.data?.paid_through !== "paylink") {
+  if (!reference || eventType !== "transactions" || webhookPaymentChannel(payload) !== "paylink") {
     await recordWebhook({ providerReference: reference, eventType, status: "ignored", payload, detail: "Unsupported or incomplete provider notification." });
     return { httpStatus: 200, outcome: "ignored" as const };
   }
@@ -164,8 +173,9 @@ export async function processBolddWebhook(payload: unknown) {
     return { httpStatus: 200, outcome: "rejected" as const };
   }
 
+  const confirmedProviderReference = verification.data?.reference ?? verification.reference ?? pending.providerReference ?? reference;
   const processed = await db.transaction(async (tx) => {
-    const confirmation = await tx.update(walletTransactions).set({ status: "confirmed", providerReference: reference, note: pending.campaignId ? "Boldd payment confirmed for campaign review" : "Boldd wallet funding confirmed" }).where(and(eq(walletTransactions.id, pending.id), eq(walletTransactions.status, "pending")));
+    const confirmation = await tx.update(walletTransactions).set({ status: "confirmed", providerReference: confirmedProviderReference, note: pending.campaignId ? "Boldd payment confirmed for campaign review" : "Boldd wallet funding confirmed" }).where(and(eq(walletTransactions.id, pending.id), eq(walletTransactions.status, "pending")));
     if (Number(confirmation[0].affectedRows ?? 0) === 0) return false;
     if (pending.campaignId) {
       await tx.update(workspaceCampaigns).set({ paymentStatus: "paid", reviewStatus: "pending_review" }).where(and(eq(workspaceCampaigns.id, pending.campaignId), eq(workspaceCampaigns.accountId, pending.accountId), eq(workspaceCampaigns.paymentStatus, "pending_online")));

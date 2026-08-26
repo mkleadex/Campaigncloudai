@@ -83,3 +83,8 @@
 - [x] Exercise the actual administrator pricing deletion/deactivation guard through a controlled mutation test, then confirm active tier coverage remains intact.
 - [x] Assert that real update and delete mutations reject deactivation or deletion of the final active pricing tier while preserving active coverage.
 - [x] Increase the operational regression timeout to accommodate the added guarded pricing mutation coverage, then rerun the full suite and build.
+- [x] Investigate Boldd webhook audit records that are marked ignored despite successful wallet payments and identify the missing correlation or payload handling path.
+- [x] Repair secure verified Boldd wallet-credit processing so a successful provider payment credits only the matching intended wallet once.
+- [x] Preserve Boldd’s verified provider reference when a webhook is correlated by a separate customer tracking reference so duplicate delivery remains idempotent.
+- [x] Add regression tests for the observed webhook payload/reference shape, unsupported-event safety, and duplicate verified callback idempotency.
+- [ ] Validate the repaired webhook flow against controlled records, review the finance audit, and publish the fix without altering unrelated production payments.

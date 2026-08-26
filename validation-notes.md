@@ -33,3 +33,7 @@ The database-backed administrator regression now deactivates and restores an act
 The same regression temporarily reduces the active register to one protected tier, calls both `updatePricingTier` (deactivation) and `deletePricingTier` (deletion), and asserts that each real administrator mutation rejects with the final-active-tier protection message. The test confirms that the sole active tier remains after both rejections, then restores every original tier state.
 
 The expanded database-backed operational regression now has a **15-second** explicit test budget. The complete suite passed with **15 tests in 6 files**, and the production build completed successfully after all final checkout-feedback and pricing-safeguard changes.
+
+## Boldd dynamic-transfer webhook diagnosis — 26 August 2026
+
+The provider’s successful dynamic-transfer notification placed the CampaignCloud customer reference in `TrackingID`/`TrackingRef`, with `paid_through` at the top level. The earlier parser accepted only nested paylink fields, so it recorded the legitimate notification as ignored before server-side verification. The repair accepts the documented nested form and this observed top-level transfer form, still requires a locally-created intent and an exact server-side NGN verification, and retains the provider-confirmed reference after processing so duplicate deliveries remain idempotent. The full suite and production build passed after adding the associated regression cases.
