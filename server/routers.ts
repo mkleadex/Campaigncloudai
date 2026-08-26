@@ -10,7 +10,7 @@ import { workspaceManagementRouter } from "./workspaceManagement";
 
 const workspaceAccountInput = z.object({
   fullName: z.string().trim().min(2).max(200),
-  organization: z.string().trim().min(2).max(200),
+  organization: z.string().trim().max(200).optional().default(""),
   email: z.string().trim().email().max(320),
   phone: z.string().trim().min(5).max(64),
   password: z.string().min(8).max(128),
@@ -67,7 +67,7 @@ export const appRouter = router({
       if (existing) throw new TRPCError({ code: "CONFLICT", message: "An online workspace already exists for this email. Please sign in." });
       const account = await createWorkspaceAccount({
         fullName: input.fullName.trim(),
-        organization: input.organization.trim(),
+        organization: input.organization.trim() || "Individual workspace",
         email,
         phone: input.phone.trim(),
         passwordHash: await hashPassword(input.password),

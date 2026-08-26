@@ -135,3 +135,6 @@
 - [x] Add an administrator-only wallet-summary PDF export containing confirmed balance, funding, and spend reconciliation information.
 - [x] Persist user dashboard shortcut visibility and order preferences, with controls to reorder or hide services and restore defaults.
 - [x] Add migration, role, privacy, preference persistence, report-preset, PDF-content, and browser regression validation; clean all controlled test data afterward.
+- [x] Make organisation/company optional throughout registration validation and account creation, using a neutral fallback when it is omitted.
+- [x] Add accessible Show password controls for password and confirmation inputs on the registration form.
+- [x] Add registration regression and browser validation for optional organisation input, password visibility, validation errors, and successful account creation; clean any controlled test account afterward.
