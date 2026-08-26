@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { effectiveTierRate, hasActivePricingOverlap } from "./workspaceManagement";
+import { effectiveTierRate, hasActivePricingOverlap, wouldRemoveLastActivePricingTier } from "./workspaceManagement";
 
 describe("administrator pricing tiers", () => {
   it("uses the configured recipient price when no discount is set", () => {
@@ -20,5 +20,21 @@ describe("administrator pricing tiers", () => {
 
     expect(hasActivePricingOverlap({ minQuantity: 5_000, maxQuantity: 19_999 }, tiers, 2)).toBe(false);
     expect(hasActivePricingOverlap({ minQuantity: 6_000, maxQuantity: 25_000 }, tiers, 2)).toBe(true);
+  });
+
+  it("allows contiguous replacement tiers and ignores inactive ranges while blocking active overlap", () => {
+    const tiers = [
+      { id: 1, minQuantity: 1, maxQuantity: 4_999, status: "active" as const },
+      { id: 2, minQuantity: 5_000, maxQuantity: 9_999, status: "inactive" as const },
+    ];
+
+    expect(hasActivePricingOverlap({ minQuantity: 5_000, maxQuantity: 9_999 }, tiers)).toBe(false);
+    expect(hasActivePricingOverlap({ minQuantity: 4_999, maxQuantity: 10_000 }, tiers)).toBe(true);
+  });
+
+  it("prevents removing or deactivating the final active tier while allowing other tier maintenance", () => {
+    expect(wouldRemoveLastActivePricingTier("active", 1)).toBe(true);
+    expect(wouldRemoveLastActivePricingTier("active", 2)).toBe(false);
+    expect(wouldRemoveLastActivePricingTier("inactive", 0)).toBe(false);
   });
 });

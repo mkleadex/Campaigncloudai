@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { campaignLgas, campaignStates, dedicatedCampaignNumbers, walletTransactions, workspaceAccounts, workspaceCampaigns, workspaceNotifications, workspaceSessions, workspaceWallets } from "../drizzle/schema";
+import { campaignLgas, campaignPricingTiers, campaignStates, dedicatedCampaignNumbers, walletTransactions, workspaceAccounts, workspaceCampaigns, workspaceNotifications, workspaceSessions, workspaceWallets } from "../drizzle/schema";
 import { getDb } from "./db";
 import { appRouter } from "./routers";
 import type { TrpcContext } from "./_core/context";
@@ -45,6 +45,40 @@ describe.runIf(Boolean(process.env.DATABASE_URL))("administrator operational con
       const lifecycleCampaign = await db.select().from(workspaceCampaigns).where(eq(workspaceCampaigns.id, createdCampaign.id)).limit(1);
       expect(lifecycleCampaign[0]).toMatchObject({ reviewStatus: "approved", deliveryStatus: "completed" });
 
+      const pricingRows = await db.select().from(campaignPricingTiers);
+      const activeTier = pricingRows.find((item) => item.status === "active");
+      expect(activeTier).toBeDefined();
+      if (!activeTier) throw new Error("Expected an active pricing tier.");
+      try {
+        await caller.workspace.admin.updatePricingTier({ tierId: activeTier.id, label: activeTier.label, minQuantity: activeTier.minQuantity, maxQuantity: activeTier.maxQuantity, pricePerRecipient: activeTier.pricePerRecipient, discountPercent: activeTier.discountPercent, status: "inactive" });
+        const deactivatedTier = await db.select().from(campaignPricingTiers).where(eq(campaignPricingTiers.id, activeTier.id)).limit(1);
+        expect(deactivatedTier[0]?.status).toBe("inactive");
+      } finally {
+        await db.update(campaignPricingTiers).set({ status: "active" }).where(eq(campaignPricingTiers.id, activeTier.id));
+      }
+      const removableTierResult = await db.insert(campaignPricingTiers).values({ label: `Operations removable ${nonce}`, minQuantity: 1, maxQuantity: 1, pricePerRecipient: 1, discountPercent: 0, status: "inactive" });
+      const removableTierId = Number(removableTierResult[0].insertId);
+      await caller.workspace.admin.deletePricingTier({ tierId: removableTierId });
+      const removedTier = await db.select().from(campaignPricingTiers).where(eq(campaignPricingTiers.id, removableTierId)).limit(1);
+      expect(removedTier).toHaveLength(0);
+
+      const originalPricingStates = await db.select().from(campaignPricingTiers);
+      const activePricingTiers = originalPricingStates.filter((item) => item.status === "active");
+      const finalActiveTier = activePricingTiers[0];
+      expect(activePricingTiers.length).toBeGreaterThan(1);
+      if (!finalActiveTier) throw new Error("Expected a final active pricing tier candidate.");
+      try {
+        for (const tier of activePricingTiers.slice(1)) await db.update(campaignPricingTiers).set({ status: "inactive" }).where(eq(campaignPricingTiers.id, tier.id));
+        expect((await db.select().from(campaignPricingTiers)).filter((item) => item.status === "active")).toHaveLength(1);
+        await expect(caller.workspace.admin.updatePricingTier({ tierId: finalActiveTier.id, label: finalActiveTier.label, minQuantity: finalActiveTier.minQuantity, maxQuantity: finalActiveTier.maxQuantity, pricePerRecipient: finalActiveTier.pricePerRecipient, discountPercent: finalActiveTier.discountPercent, status: "inactive" })).rejects.toThrow("Keep at least one active pricing tier");
+        await expect(caller.workspace.admin.deletePricingTier({ tierId: finalActiveTier.id })).rejects.toThrow("Keep at least one active pricing tier");
+        const activeAfterRejectedMutations = (await db.select().from(campaignPricingTiers)).filter((item) => item.status === "active");
+        expect(activeAfterRejectedMutations).toHaveLength(1);
+        expect(activeAfterRejectedMutations[0]?.id).toBe(finalActiveTier.id);
+      } finally {
+        for (const tier of originalPricingStates) await db.update(campaignPricingTiers).set({ status: tier.status }).where(eq(campaignPricingTiers.id, tier.id));
+      }
+
       const adjustment = await caller.workspace.admin.adjustWallet({ identifier: `operations.user.${nonce}@example.com`, amount: 2500, note: "Operational credit test" });
       expect(adjustment.balance).toBe(2500);
       const wallet = await db.select().from(workspaceWallets).where(eq(workspaceWallets.accountId, userId)).limit(1);
@@ -82,5 +116,5 @@ describe.runIf(Boolean(process.env.DATABASE_URL))("administrator operational con
       await db.delete(workspaceAccounts).where(eq(workspaceAccounts.id, userId));
       await db.delete(workspaceAccounts).where(eq(workspaceAccounts.id, adminId));
     }
-  });
+  }, 15_000);
 });

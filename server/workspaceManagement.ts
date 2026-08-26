@@ -94,6 +94,10 @@ export function hasActivePricingOverlap(input: { minQuantity: number; maxQuantit
   return rows.some((tier) => Number(tier.id) !== Number(excludingId) && tier.status === "active" && input.minQuantity <= (tier.maxQuantity ?? Number.MAX_SAFE_INTEGER) && tier.minQuantity <= candidateMax);
 }
 
+export function wouldRemoveLastActivePricingTier(status: "active" | "inactive", activeTierCount: number) {
+  return status === "active" && activeTierCount <= 1;
+}
+
 async function assertPricingRange(input: { minQuantity: number; maxQuantity: number | null }, excludingId?: number) {
   const rows = await pricingRows();
   const overlaps = hasActivePricingOverlap(input, rows, excludingId);
@@ -314,7 +318,7 @@ export const workspaceManagementRouter = router({
       const db = await dbOrThrow();
       const existing = await db.select().from(campaignPricingTiers).where(eq(campaignPricingTiers.id, input.tierId)).limit(1);
       if (!existing[0]) throw new TRPCError({ code: "NOT_FOUND", message: "Pricing tier not found." });
-      if (existing[0].status === "active" && input.status === "inactive" && (await pricingRows(true)).length <= 1) throw new TRPCError({ code: "BAD_REQUEST", message: "Keep at least one active pricing tier available for campaign estimates." });
+      if (existing[0].status === "active" && input.status === "inactive" && wouldRemoveLastActivePricingTier(existing[0].status, (await pricingRows(true)).length)) throw new TRPCError({ code: "BAD_REQUEST", message: "Keep at least one active pricing tier available for campaign estimates." });
       await db.update(campaignPricingTiers).set({ label: input.label, minQuantity: input.minQuantity, maxQuantity: input.maxQuantity, pricePerRecipient: input.pricePerRecipient, discountPercent: input.discountPercent, status: input.status }).where(eq(campaignPricingTiers.id, input.tierId));
       return { success: true };
     }),
@@ -324,7 +328,7 @@ export const workspaceManagementRouter = router({
       const db = await dbOrThrow();
       const tier = await db.select().from(campaignPricingTiers).where(eq(campaignPricingTiers.id, input.tierId)).limit(1);
       if (!tier[0]) throw new TRPCError({ code: "NOT_FOUND", message: "Pricing tier not found." });
-      if (tier[0].status === "active" && (await pricingRows(true)).length <= 1) throw new TRPCError({ code: "BAD_REQUEST", message: "Keep at least one active pricing tier available for campaign estimates." });
+      if (wouldRemoveLastActivePricingTier(tier[0].status, (await pricingRows(true)).length)) throw new TRPCError({ code: "BAD_REQUEST", message: "Keep at least one active pricing tier available for campaign estimates." });
       await db.delete(campaignPricingTiers).where(eq(campaignPricingTiers.id, input.tierId));
       return { success: true };
     }),

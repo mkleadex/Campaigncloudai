@@ -4,13 +4,12 @@ import { useAdminData } from "@/contexts/AdminDataContext";
 import { ArrowUpRight, CheckCircle2, CircleAlert, CreditCard, Loader2, Ticket, WalletCards } from "lucide-react";
 import { FormEvent, useState } from "react";
 import { toast } from "sonner";
-import { useLocation } from "wouter";
 
 const naira = (amount: number) => `₦${amount.toLocaleString("en-NG")}`;
 
 export default function WalletPage() {
   const data = useAdminData();
-  const [location] = useLocation();
+  const paymentReturnState = new URLSearchParams(typeof window === "undefined" ? "" : window.location.search).get("payment");
   const [onlineAmount, setOnlineAmount] = useState(0);
   const [coupon, setCoupon] = useState("");
   const [checkoutState, setCheckoutState] = useState<"idle" | "creating" | "error">("idle");
@@ -39,7 +38,8 @@ export default function WalletPage() {
   };
 
   return <DashboardLayout title="Wallet" eyebrow="Funding and balance">
-    {location.includes("payment=return") && <div className="mb-6 flex gap-3 rounded-2xl border border-[#BDEBDE] bg-[#E9FAF4] p-4 text-sm leading-6 text-[#296659]"><CheckCircle2 className="h-5 w-5 shrink-0 text-[#078E6F]" /><p><strong>Payment return received.</strong> Boldd is verifying your payment securely. Your balance updates only after verification succeeds; this page refreshes automatically.</p></div>}
+    {paymentReturnState === "return" && <div className="mb-6 flex gap-3 rounded-2xl border border-[#BDEBDE] bg-[#E9FAF4] p-4 text-sm leading-6 text-[#296659]"><CheckCircle2 className="h-5 w-5 shrink-0 text-[#078E6F]" /><p><strong>Payment return received.</strong> Boldd is verifying your payment securely. Your balance updates only after verification succeeds; this page refreshes automatically.</p></div>}
+    {(paymentReturnState === "cancel" || paymentReturnState === "cancelled") && <div className="mb-6 flex gap-3 rounded-2xl border border-[#F1D9AD] bg-[#FFF8E9] p-4 text-sm leading-6 text-[#8A5B14]"><CircleAlert className="h-5 w-5 shrink-0 text-[#B77919]" /><p><strong>Checkout cancelled.</strong> No funds were added to your wallet. You may begin a new secure checkout whenever you are ready.</p></div>}
     <div className="grid gap-6 xl:grid-cols-[.85fr_1.15fr]">
       <section className="rounded-2xl bg-[#09283D] p-6 text-white"><span className="grid h-11 w-11 place-items-center rounded-xl bg-[#2EE6B8]/15 text-[#7FF0D2]"><WalletCards className="h-5 w-5" /></span><p className="mt-7 font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-[#7CEACF]">Available balance</p><p className="mt-2 font-display text-4xl font-extrabold tracking-[-0.07em]">{naira(data.wallet.balance)}</p><p className="mt-3 text-sm leading-6 text-[#B8CBD4]">Start a secure Boldd checkout or redeem an administrator-issued coupon. Wallet funds are added only after Boldd verifies the completed payment.</p></section>
       <section className="grid gap-5 sm:grid-cols-2">

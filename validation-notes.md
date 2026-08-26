@@ -21,3 +21,15 @@ A temporary SMS campaign for 7,000 recipients was created as an unpaid request a
 A standard controlled workspace was redirected safely from both `/admin` and `/admin/finance`. During that test, the finance-audit page initially exposed a conditional-hook error; the access guard was corrected so every hook runs before the non-administrator return. The route was then re-tested and redirected cleanly to the dashboard.
 
 The controlled workspace was temporarily elevated only to generate a one-time **₦700,000** coupon through the administrator Funding tab, then restored to standard-user access. The customer redeemed that coupon in Wallet, which created a confirmed funding record and credited **₦700,000**. A **₦665,000** SMS campaign was created and paid from that wallet through the product UI, moving it to paid and pending review. Administrator controls then set it to **Approved** and **Completed**; the standard-user Campaigns page reflected both statuses and the remaining wallet balance. No external checkout, provider transfer, or outbound campaign delivery was invoked. All test coupon, wallet transactions, campaign, notices, session, and account records were deleted afterward.
+
+The Wallet and campaign screens expose explicit preparing, verified-return, cancellation/error, and payment-control feedback without treating a browser return as proof of payment. The final pricing regression suite covers effective discounted rates, million-recipient totals, string-safe self-exclusion on edits, contiguous replacement ranges, inactive-tier handling, active overlap rejection, and protection against removing or deactivating the last active tier.
+
+## Cancelled checkout and tier mutations — 26 August 2026
+
+Checkout feedback now reads the browser query string directly. A controlled standard-user browser visit to both `/dashboard/wallet?payment=cancelled` and `/dashboard/campaigns?payment=cancelled` displayed a clear cancellation message and left the wallet at **₦0** with no campaign payment or transaction created. The temporary account was deleted afterward.
+
+The database-backed administrator regression now deactivates and restores an active pricing tier through the real mutation, creates and deletes an isolated inactive tier through the real deletion mutation, and combines this with direct coverage of the last-active-tier guard. The focused pricing and operations suites passed after these additions.
+
+The same regression temporarily reduces the active register to one protected tier, calls both `updatePricingTier` (deactivation) and `deletePricingTier` (deletion), and asserts that each real administrator mutation rejects with the final-active-tier protection message. The test confirms that the sole active tier remains after both rejections, then restores every original tier state.
+
+The expanded database-backed operational regression now has a **15-second** explicit test budget. The complete suite passed with **15 tests in 6 files**, and the production build completed successfully after all final checkout-feedback and pricing-safeguard changes.
