@@ -102,6 +102,28 @@ export const manualSmsPollingSettings = mysqlTable("manualSmsPollingSettings", {
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
 
+/** User-owned reusable filters for privacy-safe Manual SMS CSV reporting. */
+export const manualSmsReportPresets = mysqlTable("manualSmsReportPresets", {
+  id: int("id").autoincrement().primaryKey(),
+  accountId: int("accountId").notNull(),
+  name: varchar("name", { length: 80 }).notNull(),
+  statusFilter: mysqlEnum("statusFilter", ["all", "undelivered", "pending", "delivered"]).notNull().default("all"),
+  startDate: varchar("startDate", { length: 10 }),
+  endDate: varchar("endDate", { length: 10 }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+/** One durable dashboard-shortcut preference record per workspace user. */
+export const dashboardShortcutPreferences = mysqlTable("dashboardShortcutPreferences", {
+  id: int("id").autoincrement().primaryKey(),
+  accountId: int("accountId").notNull().unique(),
+  shortcutOrder: text("shortcutOrder").notNull(),
+  hiddenShortcutIds: text("hiddenShortcutIds").notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
 /** User-created recipient-upload SMS jobs. Raw recipient lists are never persisted here. */
 export const manualSmsCampaigns = mysqlTable("manualSmsCampaigns", {
   id: int("id").autoincrement().primaryKey(),

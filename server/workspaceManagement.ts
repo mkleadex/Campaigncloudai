@@ -6,7 +6,7 @@ import { TRPCError } from "@trpc/server";
 import { and, desc, eq, or, sql } from "drizzle-orm";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
-import { campaignLgas, campaignPricingTiers, campaignStates, dedicatedCampaignNumbers, manualSmsCampaigns, manualSmsDeliveryReports, manualSmsPricing, manualSmsProviderBatches, paymentSettings, paymentWebhookEvents, walletCoupons, walletTransactions, workspaceAccounts, workspaceCampaigns, workspaceNotifications, workspaceSessions, workspaceWallets } from "../drizzle/schema";
+import { campaignLgas, campaignPricingTiers, campaignStates, dashboardShortcutPreferences, dedicatedCampaignNumbers, manualSmsCampaigns, manualSmsDeliveryReports, manualSmsPricing, manualSmsProviderBatches, manualSmsReportPresets, paymentSettings, paymentWebhookEvents, walletCoupons, walletTransactions, workspaceAccounts, workspaceCampaigns, workspaceNotifications, workspaceSessions, workspaceWallets } from "../drizzle/schema";
 import { getDb, getWorkspaceAccountForSession } from "./db";
 import { storagePut } from "./storage";
 import { hashSessionToken, WORKSPACE_SESSION_COOKIE } from "./workspaceAuth";
@@ -20,6 +20,10 @@ const paymentStatus = z.enum(["unpaid", "pending_online", "paid"]);
 const reviewStatus = z.enum(["not_submitted", "pending_review", "approved", "rejected"]);
 const deliveryStatus = z.enum(["not_scheduled", "scheduled", "completed"]);
 const storedAudioUrl = z.string().regex(/^\/manus-storage\/workspace-audio\/\d+\//, "Audio must be a stored workspace recording.");
+const reportPresetStatus = z.enum(["all", "undelivered", "pending", "delivered"]);
+const reportPresetDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a valid report date.").nullable().optional();
+const DASHBOARD_SHORTCUT_IDS = ["new-sms", "manual-sms", "new-voice", "campaigns", "wallet", "transactions"] as const;
+const dashboardShortcutId = z.enum(DASHBOARD_SHORTCUT_IDS);
 
 const DEFAULT_GEOGRAPHY = [
   { name: "Lagos", lgas: [{ name: "Ikeja", estimatedReach: 20000 }, { name: "Surulere", estimatedReach: 18000 }] },
@@ -56,6 +60,22 @@ async function ensureWallet(accountId: number) {
   await db.insert(workspaceWallets).values({ accountId, balance: 0 }).onDuplicateKeyUpdate({ set: { accountId } });
   const wallet = await db.select().from(workspaceWallets).where(eq(workspaceWallets.accountId, accountId)).limit(1);
   return wallet[0]!;
+}
+
+function normalizedShortcutPreferences(orderInput: string[], hiddenInput: string[]) {
+  const order = Array.from(new Set(orderInput.filter((id): id is typeof DASHBOARD_SHORTCUT_IDS[number] => DASHBOARD_SHORTCUT_IDS.includes(id as typeof DASHBOARD_SHORTCUT_IDS[number]))));
+  const hiddenIds = Array.from(new Set(hiddenInput.filter((id): id is typeof DASHBOARD_SHORTCUT_IDS[number] => DASHBOARD_SHORTCUT_IDS.includes(id as typeof DASHBOARD_SHORTCUT_IDS[number]))));
+  return { order: [...order, ...DASHBOARD_SHORTCUT_IDS.filter((id) => !order.includes(id))], hiddenIds };
+}
+
+function storedShortcutList(value: string) {
+  try { const parsed = JSON.parse(value); return Array.isArray(parsed) && parsed.every((entry) => typeof entry === "string") ? parsed : []; } catch { return []; }
+}
+
+async function shortcutPreferencesFor(accountId: number) {
+  const db = await dbOrThrow();
+  const row = await db.select().from(dashboardShortcutPreferences).where(eq(dashboardShortcutPreferences.accountId, accountId)).limit(1);
+  return row[0] ? normalizedShortcutPreferences(storedShortcutList(row[0].shortcutOrder), storedShortcutList(row[0].hiddenShortcutIds)) : normalizedShortcutPreferences([...DASHBOARD_SHORTCUT_IDS], []);
 }
 
 const DEFAULT_PRICING = [
@@ -242,7 +262,7 @@ export const workspaceManagementRouter = router({
     await bootstrapGeography();
     await bootstrapPricing();
     const wallet = await ensureWallet(account.id);
-    const [geography, campaigns, transactions, link, notifications, dedicatedNumbers, pricingTiers, manualSmsPricingRow, manualSmsCampaigns] = await Promise.all([
+    const [geography, campaigns, transactions, link, notifications, dedicatedNumbers, pricingTiers, manualSmsPricingRow, manualSmsCampaigns, reportPresets, shortcutPreferences] = await Promise.all([
       geographyRows(),
       campaignsFor(account.id),
       (await dbOrThrow()).select().from(walletTransactions).where(eq(walletTransactions.accountId, account.id)).orderBy(desc(walletTransactions.createdAt)).limit(25),
@@ -252,8 +272,10 @@ export const workspaceManagementRouter = router({
       pricingRows(true),
       getManualSmsPricing(),
       manualSmsSummariesFor(account.id),
+      (await dbOrThrow()).select().from(manualSmsReportPresets).where(eq(manualSmsReportPresets.accountId, account.id)).orderBy(desc(manualSmsReportPresets.updatedAt)).limit(30),
+      shortcutPreferencesFor(account.id),
     ]);
-    return { geography, campaigns, transactions, paymentLink: link, wallet, notifications, dedicatedNumbers, pricingTiers, manualSmsPricing: manualSmsPricingRow, manualSmsCampaigns, profile: { fullName: account.fullName, organization: account.organization, email: account.email, phone: account.phone, role: account.role, accessStatus: account.accessStatus } };
+    return { geography, campaigns, transactions, paymentLink: link, wallet, notifications, dedicatedNumbers, pricingTiers, manualSmsPricing: manualSmsPricingRow, manualSmsCampaigns, reportPresets, shortcutPreferences, profile: { fullName: account.fullName, organization: account.organization, email: account.email, phone: account.phone, role: account.role, accessStatus: account.accessStatus } };
   }),
   createCampaign: publicProcedure.input(z.object({ type: campaignKind, stateId: z.number().int().positive(), lgaId: z.number().int().positive(), requestedQuantity: z.number().int().positive(), senderId: z.string().trim().max(32).optional(), message: z.string().trim().max(1600).optional(), dedicatedNumber: z.boolean().optional(), requestDedicatedNumber: z.boolean().optional(), dedicatedNumberId: z.number().int().positive().optional(), scheduledFor: z.string().datetime().optional(), audioKey: z.string().max(512).optional(), audioUrl: z.union([z.string().url().max(1024), storedAudioUrl.max(1024)]).optional(), audioDurationSeconds: z.number().int().min(1).max(30).optional() })).mutation(async ({ ctx, input }) => {
     const account = await accountForRequest(ctx);
@@ -343,6 +365,29 @@ export const workspaceManagementRouter = router({
     } catch (error) {
       throw new TRPCError({ code: "BAD_GATEWAY", message: error instanceof Error ? error.message : "Manual SMS delivery status could not be refreshed." });
     }
+  }),
+  saveManualSmsReportPreset: publicProcedure.input(z.object({ presetId: z.number().int().positive().optional(), name: z.string().trim().min(2).max(80), statusFilter: reportPresetStatus, startDate: reportPresetDate, endDate: reportPresetDate }).refine((input) => !input.startDate || !input.endDate || input.startDate <= input.endDate, { message: "Report start date cannot be after the end date." })).mutation(async ({ ctx, input }) => {
+    const account = await accountForRequest(ctx);
+    const db = await dbOrThrow();
+    const values = { name: input.name, statusFilter: input.statusFilter, startDate: input.startDate ?? null, endDate: input.endDate ?? null };
+    if (input.presetId) {
+      const existing = await db.select().from(manualSmsReportPresets).where(and(eq(manualSmsReportPresets.id, input.presetId), eq(manualSmsReportPresets.accountId, account.id))).limit(1);
+      if (!existing[0]) throw new TRPCError({ code: "NOT_FOUND", message: "Report preset not found." });
+      await db.update(manualSmsReportPresets).set(values).where(eq(manualSmsReportPresets.id, input.presetId));
+      return { id: input.presetId };
+    }
+    const result = await db.insert(manualSmsReportPresets).values({ accountId: account.id, ...values });
+    return { id: Number(result[0].insertId) };
+  }),
+  deleteManualSmsReportPreset: publicProcedure.input(z.object({ presetId: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
+    const account = await accountForRequest(ctx); const db = await dbOrThrow();
+    await db.delete(manualSmsReportPresets).where(and(eq(manualSmsReportPresets.id, input.presetId), eq(manualSmsReportPresets.accountId, account.id)));
+    return { success: true };
+  }),
+  updateDashboardShortcutPreferences: publicProcedure.input(z.object({ order: z.array(dashboardShortcutId).max(DASHBOARD_SHORTCUT_IDS.length), hiddenIds: z.array(dashboardShortcutId).max(DASHBOARD_SHORTCUT_IDS.length) })).mutation(async ({ ctx, input }) => {
+    const account = await accountForRequest(ctx); const db = await dbOrThrow(); const preferences = normalizedShortcutPreferences(input.order, input.hiddenIds);
+    await db.insert(dashboardShortcutPreferences).values({ accountId: account.id, shortcutOrder: JSON.stringify(preferences.order), hiddenShortcutIds: JSON.stringify(preferences.hiddenIds) }).onDuplicateKeyUpdate({ set: { shortcutOrder: JSON.stringify(preferences.order), hiddenShortcutIds: JSON.stringify(preferences.hiddenIds) } });
+    return preferences;
   }),
   notifications: publicProcedure.query(async ({ ctx }) => {
     const account = await accountForRequest(ctx);

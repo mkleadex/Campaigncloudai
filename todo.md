@@ -130,3 +130,8 @@
 - [x] Add user-dashboard service shortcut buttons above the balance and campaign summary cards for the primary sidebar services.
 - [x] Add regression and browser validation for filters, scoped exports, finance export access, landing actions, and dashboard shortcuts.
 - [x] Remove the controlled usability-validation workspace, seeded Manual SMS records, and downloaded artifacts; verify the designated production administrator is again the only administrator.
+- [x] Design and persist user-owned Manual SMS report presets with date ranges and delivery-status filters.
+- [x] Add customer controls to create, apply, rename, and delete saved Manual SMS report presets without exposing raw recipients.
+- [x] Add an administrator-only wallet-summary PDF export containing confirmed balance, funding, and spend reconciliation information.
+- [x] Persist user dashboard shortcut visibility and order preferences, with controls to reorder or hide services and restore defaults.
+- [x] Add migration, role, privacy, preference persistence, report-preset, PDF-content, and browser regression validation; clean all controlled test data afterward.
