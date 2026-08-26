@@ -162,3 +162,12 @@
 - [x] Provide customer-owned, recipient-level Manual SMS CSV reports with one row per recipient and full phone numbers protected by encryption at rest and strict account-scoped access.
 - [x] Keep raw recipient numbers unavailable to administrators, aggregate reporting, notifications, logs, and other users; add regression coverage for the privacy boundary.
 - [x] Add migrations, unit tests, browser checks, controlled-data cleanup, and sole-administrator verification for this release.
+- [x] Replace the dashboard Watch instructions action with a dedicated How to use CampaignCloud AI service shortcut and video-library destination.
+- [x] Replace the single training-guidance record with an administrator-managed multi-video library, preserving user progress where valid.
+- [x] Let administrators add and edit each training video’s title, description, ordering, visibility, and source type.
+- [x] Support validated YouTube links and secure video-file uploads from the administrator’s computer using managed storage.
+- [x] Add administrator deletion controls for individual training videos without exposing storage credentials or breaking other entries.
+- [x] Add user video-library cards, safe playback, and per-video completion tracking.
+- [x] Add migrations, upload validation, ownership/access-control, edit/delete, URL/file safety, unit, browser, build, cleanup, and administrator-role regression validation.
+- [x] Support optional administrator-uploaded thumbnails for each training video, including safe replacement and deletion with a polished fallback presentation.
+- [x] Add thumbnail file-type, size, ownership, storage, administration, user-library display, and regression validation safeguards.

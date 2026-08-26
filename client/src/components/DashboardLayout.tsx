@@ -31,6 +31,7 @@ const navigation = [
   { label: "New SMS campaign", href: "/dashboard/new-sms", icon: MessageSquareText },
   { label: "Manual SMS campaign", href: "/dashboard/manual-sms", icon: Send },
   { label: "Manual SMS history", href: "/dashboard/manual-sms-history", icon: FileText },
+  { label: "How to use CampaignCloud AI", href: "/dashboard/how-to", icon: CircleHelp },
   { label: "New Voice campaign", href: "/dashboard/new-voice", icon: Volume2 },
   { label: "My campaigns", href: "/dashboard/campaigns", icon: FileText },
   { label: "Wallet", href: "/dashboard/wallet", icon: WalletCards },

@@ -268,7 +268,7 @@ export const paymentSettings = mysqlTable("paymentSettings", {
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
 
-/** Singleton administrator-managed campaign guidance displayed to signed-in users. */
+/** Legacy singleton administrator-managed campaign guidance retained only to migrate existing content safely. */
 export const trainingGuidance = mysqlTable("trainingGuidance", {
   id: int("id").autoincrement().primaryKey(),
   title: varchar("title", { length: 160 }).notNull(),
@@ -280,11 +280,30 @@ export const trainingGuidance = mysqlTable("trainingGuidance", {
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
 
-/** One completed training-video record per customer and published guidance version. */
+/** Administrator-managed library of reusable CampaignCloud AI training videos. */
+export const trainingVideos = mysqlTable("trainingVideos", {
+  id: int("id").autoincrement().primaryKey(),
+  legacyGuidanceId: int("legacyGuidanceId").unique(),
+  title: varchar("title", { length: 160 }).notNull(),
+  description: text("description").notNull(),
+  sourceType: mysqlEnum("sourceType", ["link", "upload"]).notNull(),
+  videoUrl: varchar("videoUrl", { length: 1024 }).notNull(),
+  videoStorageKey: varchar("videoStorageKey", { length: 512 }),
+  thumbnailUrl: varchar("thumbnailUrl", { length: 1024 }),
+  thumbnailStorageKey: varchar("thumbnailStorageKey", { length: 512 }),
+  active: mysqlEnum("active", ["yes", "no"]).notNull().default("no"),
+  sortOrder: int("sortOrder").notNull().default(0),
+  updatedByAccountId: int("updatedByAccountId").notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+/** One completed training-video record per customer and published library video. */
 export const trainingVideoProgress = mysqlTable("trainingVideoProgress", {
   id: int("id").autoincrement().primaryKey(),
   accountId: int("accountId").notNull(),
   trainingGuidanceId: int("trainingGuidanceId").notNull(),
+  trainingVideoId: int("trainingVideoId"),
   completedAt: timestamp("completedAt").defaultNow().notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
@@ -334,5 +353,6 @@ export type WalletTransaction = typeof walletTransactions.$inferSelect;
 export type PaymentWebhookEvent = typeof paymentWebhookEvents.$inferSelect;
 export type WalletCoupon = typeof walletCoupons.$inferSelect;
 export type TrainingGuidance = typeof trainingGuidance.$inferSelect;
+export type TrainingVideo = typeof trainingVideos.$inferSelect;
 export type TrainingVideoProgress = typeof trainingVideoProgress.$inferSelect;
 export type WorkspaceCampaign = typeof workspaceCampaigns.$inferSelect;

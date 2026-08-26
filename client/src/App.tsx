@@ -19,6 +19,7 @@ import CampaignsPage from "./pages/CampaignsPage";
 import Dashboard from "./pages/Dashboard";
 import FinanceAuditPage from "./pages/FinanceAuditPage";
 import Home from "./pages/Home";
+import HowToUsePage from "./pages/HowToUsePage";
 import LegalPage from "./pages/LegalPage";
 import ManualSmsPage from "./pages/ManualSmsPage";
 import ManualSmsHistoryPage from "./pages/ManualSmsHistoryPage";
@@ -39,6 +40,7 @@ function Router() {
       <Route path="/dashboard/new-sms" component={CampaignWizard} />
       <Route path="/dashboard/manual-sms" component={ManualSmsPage} />
       <Route path="/dashboard/manual-sms-history" component={ManualSmsHistoryPage} />
+      <Route path="/dashboard/how-to" component={HowToUsePage} />
       <Route path="/dashboard/new-voice" component={CampaignWizard} />
       <Route path="/dashboard/campaigns" component={CampaignsPage} />
       <Route path="/dashboard/wallet" component={WalletPage} />

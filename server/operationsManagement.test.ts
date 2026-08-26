@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { campaignLgas, campaignPricingTiers, campaignStates, dedicatedCampaignNumbers, trainingGuidance, trainingVideoProgress, walletTransactions, workspaceAccounts, workspaceCampaigns, workspaceNotifications, workspaceSessions, workspaceWallets } from "../drizzle/schema";
+import { campaignLgas, campaignPricingTiers, campaignStates, dedicatedCampaignNumbers, trainingGuidance, trainingVideoProgress, trainingVideos, walletTransactions, workspaceAccounts, workspaceCampaigns, workspaceNotifications, workspaceSessions, workspaceWallets } from "../drizzle/schema";
 import { getDb } from "./db";
 import { appRouter } from "./routers";
 import type { TrpcContext } from "./_core/context";
@@ -32,14 +32,20 @@ describe.runIf(Boolean(process.env.DATABASE_URL))("administrator operational con
       const userCtx = { req: { headers: { cookie: `${WORKSPACE_SESSION_COOKIE}=${userSessionToken}` }, protocol: "https", get: () => "example.test" }, res: { clearCookie: () => undefined, cookie: () => undefined } } as unknown as TrpcContext;
       const userCaller = appRouter.createCaller(userCtx);
 
-      await caller.workspace.admin.saveTrainingGuidance({ title: "QA campaign guide", description: "A safe training guide for normal SMS, Manual SMS, and Voice campaigns.", videoUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", active: "yes" });
-      const overviewWithGuidance = await userCaller.workspace.overview();
-      expect(overviewWithGuidance.trainingGuidance).toMatchObject({ title: "QA campaign guide", active: "yes", videoUrl: "https://www.youtube.com/embed/dQw4w9WgXcQ" });
-      if (!overviewWithGuidance.trainingGuidance) throw new Error("Expected active training guidance.");
-      await userCaller.workspace.markTrainingGuidanceComplete({ guidanceId: overviewWithGuidance.trainingGuidance.id });
-      const completedGuidance = await userCaller.workspace.overview();
-      expect(completedGuidance.trainingGuidance?.completedAt).toBeInstanceOf(Date);
-      await expect(userCaller.workspace.admin.saveTrainingGuidance({ title: "Blocked write", description: "A standard user must not be able to replace the published campaign guidance.", videoUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", active: "yes" })).rejects.toThrow("Administrator access is required");
+      const libraryVideo = await caller.workspace.admin.saveTrainingVideo({ title: "QA Manual SMS guide", description: "A safe learning guide for drafting, pricing, and sending a Manual SMS campaign.", sourceType: "link", videoUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", active: "yes", sortOrder: 10 });
+      expect(libraryVideo.videoUrl).toBe("https://www.youtube.com/embed/dQw4w9WgXcQ");
+      const userLibrary = await userCaller.workspace.overview();
+      expect(userLibrary.trainingVideos).toEqual(expect.arrayContaining([expect.objectContaining({ id: libraryVideo.id, title: "QA Manual SMS guide", active: "yes" })]));
+      await userCaller.workspace.markTrainingVideoComplete({ videoId: libraryVideo.id });
+      const completedLibrary = await userCaller.workspace.overview();
+      expect(completedLibrary.trainingVideos.find((video) => video.id === libraryVideo.id)?.completedAt).toBeInstanceOf(Date);
+      await expect(userCaller.workspace.admin.saveTrainingVideo({ title: "Blocked library write", description: "A standard user must not be able to add an administrator learning video.", sourceType: "link", videoUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", active: "yes", sortOrder: 20 })).rejects.toThrow("Administrator access is required");
+      await expect(caller.workspace.admin.saveTrainingVideo({ title: "Foreign uploaded asset", description: "A training video must not be attached from another administrator storage namespace.", sourceType: "upload", videoUrl: "/manus-storage/training-library/999/videos/foreign.mp4", videoStorageKey: "training-library/999/videos/foreign.mp4", active: "yes", sortOrder: 20 })).rejects.toThrow("Upload the training video from this administrator session");
+      await db.update(trainingVideos).set({ thumbnailUrl: "/manus-storage/training-library/1/thumbnails/qa-thumb.jpg", thumbnailStorageKey: "training-library/1/thumbnails/qa-thumb.jpg" }).where(eq(trainingVideos.id, libraryVideo.id));
+      await caller.workspace.admin.clearTrainingVideoThumbnail({ videoId: libraryVideo.id });
+      expect((await db.select().from(trainingVideos).where(eq(trainingVideos.id, libraryVideo.id)).limit(1))[0]).toMatchObject({ thumbnailUrl: null, thumbnailStorageKey: null });
+      await caller.workspace.admin.deleteTrainingVideo({ videoId: libraryVideo.id });
+      expect(await db.select().from(trainingVideos).where(eq(trainingVideos.id, libraryVideo.id))).toEqual([]);
 
       const overview = await userCaller.workspace.overview();
       const tier = overview.pricingTiers.find((item) => 10 >= item.minQuantity && (item.maxQuantity === null || 10 <= item.maxQuantity));
@@ -117,6 +123,7 @@ describe.runIf(Boolean(process.env.DATABASE_URL))("administrator operational con
       await db.delete(trainingGuidance);
       if (originalTrainingGuidance.length) await db.insert(trainingGuidance).values(originalTrainingGuidance);
       await db.delete(trainingVideoProgress).where(eq(trainingVideoProgress.accountId, userId));
+      await db.delete(trainingVideos).where(eq(trainingVideos.updatedByAccountId, adminId));
       await db.delete(workspaceCampaigns).where(eq(workspaceCampaigns.accountId, userId));
       await db.delete(workspaceNotifications).where(eq(workspaceNotifications.recipientAccountId, userId));
       await db.delete(walletTransactions).where(eq(walletTransactions.accountId, userId));

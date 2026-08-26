@@ -6,7 +6,7 @@ import { TRPCError } from "@trpc/server";
 import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
-import { campaignLgas, campaignPricingTiers, campaignStates, dashboardShortcutPreferences, dedicatedCampaignNumbers, manualSmsCampaigns, manualSmsDeliveryReports, manualSmsPricing, manualSmsProviderBatches, manualSmsRecipientRecords, manualSmsReportPresets, paymentSettings, paymentWebhookEvents, trainingGuidance, trainingVideoProgress, walletCoupons, walletTransactions, workspaceAccounts, workspaceCampaigns, workspaceNotifications, workspaceSessions, workspaceWallets } from "../drizzle/schema";
+import { campaignLgas, campaignPricingTiers, campaignStates, dashboardShortcutPreferences, dedicatedCampaignNumbers, manualSmsCampaigns, manualSmsDeliveryReports, manualSmsPricing, manualSmsProviderBatches, manualSmsRecipientRecords, manualSmsReportPresets, paymentSettings, paymentWebhookEvents, trainingGuidance, trainingVideoProgress, trainingVideos, walletCoupons, walletTransactions, workspaceAccounts, workspaceCampaigns, workspaceNotifications, workspaceSessions, workspaceWallets } from "../drizzle/schema";
 import { getDb, getWorkspaceAccountForSession } from "./db";
 import { storagePut } from "./storage";
 import { hashSessionToken, WORKSPACE_SESSION_COOKIE } from "./workspaceAuth";
@@ -24,8 +24,12 @@ const campaignScheduleType = z.enum(["standard", "urgent"]);
 const storedAudioUrl = z.string().regex(/^\/manus-storage\/workspace-audio\/\d+\//, "Audio must be a stored workspace recording.");
 const reportPresetStatus = z.enum(["all", "undelivered", "pending", "delivered"]);
 const reportPresetDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a valid report date.").nullable().optional();
-const DASHBOARD_SHORTCUT_IDS = ["new-sms", "manual-sms", "manual-sms-history", "new-voice", "campaigns", "wallet", "transactions"] as const;
+const DASHBOARD_SHORTCUT_IDS = ["new-sms", "manual-sms", "manual-sms-history", "new-voice", "campaigns", "wallet", "transactions", "how-to"] as const;
 const dashboardShortcutId = z.enum(DASHBOARD_SHORTCUT_IDS);
+const trainingVideoUploadTypes = z.enum(["video/mp4", "video/webm", "video/ogg", "video/quicktime"]);
+const trainingThumbnailUploadTypes = z.enum(["image/jpeg", "image/png", "image/webp"]);
+const storedTrainingVideoUrl = z.string().regex(/^\/manus-storage\/training-library\/\d+\/videos\//, "Video must be a stored training-library upload.");
+const storedTrainingThumbnailUrl = z.string().regex(/^\/manus-storage\/training-library\/\d+\/thumbnails\//, "Thumbnail must be a stored training-library upload.");
 export const STANDARD_CAMPAIGN_LEAD_MS = 48 * 60 * 60 * 1_000;
 
 const DEFAULT_GEOGRAPHY = [
@@ -226,12 +230,29 @@ async function latestTrainingGuidance(includeInactive = false) {
   return row && (includeInactive || row.active === "yes") ? row : null;
 }
 
-async function trainingGuidanceForAccount(accountId: number) {
-  const guidance = await latestTrainingGuidance();
-  if (!guidance) return null;
+async function trainingVideosForAccount(accountId: number) {
   const db = await dbOrThrow();
-  const progress = (await db.select().from(trainingVideoProgress).where(and(eq(trainingVideoProgress.accountId, accountId), eq(trainingVideoProgress.trainingGuidanceId, guidance.id))).limit(1))[0] ?? null;
-  return { ...guidance, completedAt: progress?.completedAt ?? null };
+  const [videos, progressRows] = await Promise.all([
+    db.select().from(trainingVideos).where(eq(trainingVideos.active, "yes")).orderBy(trainingVideos.sortOrder, desc(trainingVideos.updatedAt)),
+    db.select().from(trainingVideoProgress).where(eq(trainingVideoProgress.accountId, accountId)),
+  ]);
+  return videos.map((video) => ({ ...video, completedAt: progressRows.find((progress) => progress.trainingVideoId === video.id)?.completedAt ?? null }));
+}
+
+async function trainingVideosForAdmin() {
+  const db = await dbOrThrow();
+  return db.select().from(trainingVideos).orderBy(trainingVideos.sortOrder, desc(trainingVideos.updatedAt));
+}
+
+function uploadBytes(dataUrl: string, maximumBytes: number, message: string) {
+  const base64 = dataUrl.includes(",") ? dataUrl.slice(dataUrl.indexOf(",") + 1) : dataUrl;
+  const bytes = Buffer.from(base64, "base64");
+  if (!bytes.length || bytes.length > maximumBytes) throw new TRPCError({ code: "BAD_REQUEST", message });
+  return bytes;
+}
+
+function storedTrainingAssetBelongsToAdmin(url: string, key: string, adminId: number, kind: "videos" | "thumbnails") {
+  return key.startsWith(`training-library/${adminId}/${kind}/`) && url.includes(key);
 }
 
 async function campaignsFor(accountId: number, all = false) {
@@ -342,7 +363,7 @@ export const workspaceManagementRouter = router({
     await bootstrapGeography();
     await bootstrapPricing();
     const wallet = await ensureWallet(account.id);
-    const [geography, campaigns, transactions, link, notifications, dedicatedNumbers, pricingTiers, manualSmsPricingRow, manualSmsCampaigns, reportPresets, shortcutPreferences, guidance] = await Promise.all([
+    const [geography, campaigns, transactions, link, notifications, dedicatedNumbers, pricingTiers, manualSmsPricingRow, manualSmsCampaigns, reportPresets, shortcutPreferences, trainingLibrary] = await Promise.all([
       geographyRows(),
       campaignsFor(account.id),
       (await dbOrThrow()).select().from(walletTransactions).where(eq(walletTransactions.accountId, account.id)).orderBy(desc(walletTransactions.createdAt)).limit(25),
@@ -354,9 +375,9 @@ export const workspaceManagementRouter = router({
       manualSmsSummariesFor(account.id),
       (await dbOrThrow()).select().from(manualSmsReportPresets).where(eq(manualSmsReportPresets.accountId, account.id)).orderBy(desc(manualSmsReportPresets.updatedAt)).limit(30),
       shortcutPreferencesFor(account.id),
-      trainingGuidanceForAccount(account.id),
+      trainingVideosForAccount(account.id),
     ]);
-    return { geography, campaigns, transactions, paymentLink: link, wallet, notifications, dedicatedNumbers, pricingTiers, manualSmsPricing: manualSmsPricingRow, manualSmsCampaigns, reportPresets, shortcutPreferences, trainingGuidance: guidance, profile: { fullName: account.fullName, organization: account.organization, email: account.email, phone: account.phone, role: account.role, accessStatus: account.accessStatus } };
+    return { geography, campaigns, transactions, paymentLink: link, wallet, notifications, dedicatedNumbers, pricingTiers, manualSmsPricing: manualSmsPricingRow, manualSmsCampaigns, reportPresets, shortcutPreferences, trainingVideos: trainingLibrary, profile: { fullName: account.fullName, organization: account.organization, email: account.email, phone: account.phone, role: account.role, accessStatus: account.accessStatus } };
   }),
   updateProfile: publicProcedure.input(z.object({ organization: z.string().trim().max(200) })).mutation(async ({ ctx, input }) => {
     const account = await accountForRequest(ctx);
@@ -407,6 +428,18 @@ export const workspaceManagementRouter = router({
     const safeName = input.fileName.replace(/[^a-zA-Z0-9._-]/g, "_");
     const stored = await storagePut(`workspace-audio/${account.id}/${Date.now()}-${safeName}`, bytes, input.contentType);
     return { ...stored, durationSeconds: input.durationSeconds };
+  }),
+  uploadTrainingVideo: publicProcedure.input(z.object({ fileName: z.string().trim().min(1).max(180), contentType: trainingVideoUploadTypes, dataUrl: z.string().min(30).max(36_000_000) })).mutation(async ({ ctx, input }) => {
+    const admin = await adminForRequest(ctx);
+    const bytes = uploadBytes(input.dataUrl, 25 * 1024 * 1024, "Upload a training video smaller than 25 MB.");
+    const safeName = input.fileName.replace(/[^a-zA-Z0-9._-]/g, "_");
+    return storagePut(`training-library/${admin.id}/videos/${Date.now()}-${safeName}`, bytes, input.contentType);
+  }),
+  uploadTrainingThumbnail: publicProcedure.input(z.object({ fileName: z.string().trim().min(1).max(180), contentType: trainingThumbnailUploadTypes, dataUrl: z.string().min(30).max(8_000_000) })).mutation(async ({ ctx, input }) => {
+    const admin = await adminForRequest(ctx);
+    const bytes = uploadBytes(input.dataUrl, 5 * 1024 * 1024, "Upload a thumbnail image smaller than 5 MB.");
+    const safeName = input.fileName.replace(/[^a-zA-Z0-9._-]/g, "_");
+    return storagePut(`training-library/${admin.id}/thumbnails/${Date.now()}-${safeName}`, bytes, input.contentType);
   }),
   payCampaignFromWallet: publicProcedure.input(z.object({ campaignId: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
     const account = await accountForRequest(ctx);
@@ -479,6 +512,15 @@ export const workspaceManagementRouter = router({
     if (!existing) await db.insert(trainingVideoProgress).values({ accountId: account.id, trainingGuidanceId: guidance.id });
     return { completedAt: existing?.completedAt ?? new Date() };
   }),
+  markTrainingVideoComplete: publicProcedure.input(z.object({ videoId: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
+    const account = await accountForRequest(ctx);
+    const db = await dbOrThrow();
+    const video = (await db.select().from(trainingVideos).where(and(eq(trainingVideos.id, input.videoId), eq(trainingVideos.active, "yes"))).limit(1))[0];
+    if (!video) throw new TRPCError({ code: "NOT_FOUND", message: "This training video is no longer available." });
+    const existing = (await db.select().from(trainingVideoProgress).where(and(eq(trainingVideoProgress.accountId, account.id), eq(trainingVideoProgress.trainingVideoId, video.id))).limit(1))[0];
+    if (!existing) await db.insert(trainingVideoProgress).values({ accountId: account.id, trainingGuidanceId: video.legacyGuidanceId ?? 0, trainingVideoId: video.id });
+    return { completedAt: existing?.completedAt ?? new Date() };
+  }),
   saveManualSmsReportPreset: publicProcedure.input(z.object({ presetId: z.number().int().positive().optional(), name: z.string().trim().min(2).max(80), statusFilter: reportPresetStatus, startDate: reportPresetDate, endDate: reportPresetDate }).refine((input) => !input.startDate || !input.endDate || input.startDate <= input.endDate, { message: "Report start date cannot be after the end date." })).mutation(async ({ ctx, input }) => {
     const account = await accountForRequest(ctx);
     const db = await dbOrThrow();
@@ -525,7 +567,7 @@ export const workspaceManagementRouter = router({
       await bootstrapGeography();
       await bootstrapPricing();
       const db = await dbOrThrow();
-      const [users, geography, campaigns, coupons, setting, numbers, pricingTiers, manualSmsPricingRow, manualSmsCampaigns, guidance] = await Promise.all([
+      const [users, geography, campaigns, coupons, setting, numbers, pricingTiers, manualSmsPricingRow, manualSmsCampaigns, trainingLibrary] = await Promise.all([
         db.select({ id: workspaceAccounts.id, fullName: workspaceAccounts.fullName, organization: workspaceAccounts.organization, email: workspaceAccounts.email, phone: workspaceAccounts.phone, role: workspaceAccounts.role, accessStatus: workspaceAccounts.accessStatus, blockedReason: workspaceAccounts.blockedReason, createdAt: workspaceAccounts.createdAt, lastSignedIn: workspaceAccounts.lastSignedIn }).from(workspaceAccounts).orderBy(desc(workspaceAccounts.createdAt)),
         geographyRows(),
         campaignsFor(0, true),
@@ -535,9 +577,9 @@ export const workspaceManagementRouter = router({
         pricingRows(),
         getManualSmsPricing(),
         manualSmsSummariesFor(0, true),
-        latestTrainingGuidance(true),
+        trainingVideosForAdmin(),
       ]);
-      return { users, geography, campaigns, coupons, dedicatedNumbers: numbers, pricingTiers, manualSmsPricing: manualSmsPricingRow, manualSmsCampaigns, trainingGuidance: guidance, paymentLink: setting[0]?.paymentLink ?? "" };
+      return { users, geography, campaigns, coupons, dedicatedNumbers: numbers, pricingTiers, manualSmsPricing: manualSmsPricingRow, manualSmsCampaigns, trainingVideos: trainingLibrary, paymentLink: setting[0]?.paymentLink ?? "" };
     }),
     addPricingTier: publicProcedure.input(z.object({ label: z.string().trim().min(2).max(100), minQuantity: z.number().int().positive(), maxQuantity: z.number().int().positive().nullable(), pricePerRecipient: z.number().int().positive().max(10_000_000), discountPercent: z.number().int().min(0).max(100).default(0) }).refine((input) => input.maxQuantity === null || input.maxQuantity >= input.minQuantity, { message: "Maximum quantity must be equal to or greater than minimum quantity." })).mutation(async ({ ctx, input }) => {
       await adminForRequest(ctx);
@@ -585,6 +627,39 @@ export const workspaceManagementRouter = router({
       if (existing) await db.update(trainingGuidance).set(values).where(eq(trainingGuidance.id, existing.id));
       else await db.insert(trainingGuidance).values(values);
       return { success: true, videoUrl };
+    }),
+    saveTrainingVideo: publicProcedure.input(z.object({ videoId: z.number().int().positive().optional(), title: z.string().trim().min(3).max(160), description: z.string().trim().min(10).max(4_000), sourceType: z.enum(["link", "upload"]), videoUrl: z.string().trim().max(1024).optional(), videoStorageKey: z.string().trim().max(512).optional(), thumbnailUrl: z.union([z.string().trim().max(1024), z.null()]).optional(), thumbnailStorageKey: z.union([z.string().trim().max(512), z.null()]).optional(), active: z.enum(["yes", "no"]), sortOrder: z.number().int().min(0).max(10_000) })).mutation(async ({ ctx, input }) => {
+      const admin = await adminForRequest(ctx);
+      const db = await dbOrThrow();
+      const isUpload = input.sourceType === "upload";
+      const videoUrl = isUpload ? input.videoUrl ?? "" : normalizeTrainingVideoUrl(input.videoUrl ?? "");
+      const videoStorageKey = isUpload ? input.videoStorageKey?.trim() ?? null : null;
+      if (isUpload && (!videoUrl || !videoStorageKey || !storedTrainingVideoUrl.safeParse(videoUrl).success || !storedTrainingAssetBelongsToAdmin(videoUrl, videoStorageKey, admin.id, "videos"))) throw new TRPCError({ code: "BAD_REQUEST", message: "Upload the training video from this administrator session before saving it." });
+      const thumbnailUrl = input.thumbnailUrl?.trim() || null;
+      const thumbnailStorageKey = input.thumbnailStorageKey?.trim() || null;
+      if ((thumbnailUrl || thumbnailStorageKey) && (!thumbnailUrl || !thumbnailStorageKey || !storedTrainingThumbnailUrl.safeParse(thumbnailUrl).success || !storedTrainingAssetBelongsToAdmin(thumbnailUrl, thumbnailStorageKey, admin.id, "thumbnails"))) throw new TRPCError({ code: "BAD_REQUEST", message: "Upload the thumbnail from this administrator session before saving it." });
+      const values = { title: input.title, description: input.description, sourceType: input.sourceType, videoUrl, videoStorageKey, thumbnailUrl, thumbnailStorageKey, active: input.active, sortOrder: input.sortOrder, updatedByAccountId: admin.id };
+      if (input.videoId) {
+        const existing = (await db.select().from(trainingVideos).where(eq(trainingVideos.id, input.videoId)).limit(1))[0];
+        if (!existing) throw new TRPCError({ code: "NOT_FOUND", message: "Training video not found." });
+        await db.update(trainingVideos).set(values).where(eq(trainingVideos.id, existing.id));
+        return { id: existing.id, videoUrl };
+      }
+      const result = await db.insert(trainingVideos).values(values);
+      return { id: Number(result[0].insertId), videoUrl };
+    }),
+    deleteTrainingVideo: publicProcedure.input(z.object({ videoId: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
+      await adminForRequest(ctx);
+      const db = await dbOrThrow();
+      await db.delete(trainingVideoProgress).where(eq(trainingVideoProgress.trainingVideoId, input.videoId));
+      await db.delete(trainingVideos).where(eq(trainingVideos.id, input.videoId));
+      return { success: true };
+    }),
+    clearTrainingVideoThumbnail: publicProcedure.input(z.object({ videoId: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
+      await adminForRequest(ctx);
+      const db = await dbOrThrow();
+      await db.update(trainingVideos).set({ thumbnailUrl: null, thumbnailStorageKey: null }).where(eq(trainingVideos.id, input.videoId));
+      return { success: true };
     }),
     financeAudit: publicProcedure.query(async ({ ctx }) => {
       await adminForRequest(ctx);
