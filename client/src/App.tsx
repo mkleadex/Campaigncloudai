@@ -15,9 +15,11 @@ import AdminPage from "./pages/AdminPage";
 import CampaignWizard from "./pages/CampaignWizard";
 import CampaignsPage from "./pages/CampaignsPage";
 import Dashboard from "./pages/Dashboard";
+import FinanceAuditPage from "./pages/FinanceAuditPage";
 import Home from "./pages/Home";
 import LegalPage from "./pages/LegalPage";
 import NotFound from "./pages/NotFound";
+import NotificationsPage from "./pages/NotificationsPage";
 import SecurityPage from "./pages/SecurityPage";
 import WalletPage from "./pages/WalletPage";
 function Router() {
@@ -35,9 +37,11 @@ function Router() {
       <Route path="/dashboard/campaigns" component={CampaignsPage} />
       <Route path="/dashboard/wallet" component={WalletPage} />
       <Route path="/dashboard/transactions" component={WalletPage} />
+      <Route path="/dashboard/notifications" component={NotificationsPage} />
       <Route path="/dashboard/profile" component={AccountPage} />
       <Route path="/dashboard/security" component={AccountPage} />
       <Route path="/admin" component={AdminPage} />
+      <Route path="/admin/finance" component={FinanceAuditPage} />
       <Route path="/security" component={SecurityPage} />
       <Route path="/legal/:page" component={LegalPage} />
       <Route path="/404" component={NotFound} />

@@ -55,6 +55,10 @@ export const appRouter = router({
       const token = readCookie(ctx.req.headers.cookie, WORKSPACE_SESSION_COOKIE);
       if (!token) return null;
       const account = await getWorkspaceAccountForSession(hashSessionToken(token));
+      if (account?.accessStatus === "blocked") {
+        ctx.res.clearCookie(WORKSPACE_SESSION_COOKIE, { ...workspaceCookieOptions(), maxAge: -1 });
+        return null;
+      }
       return account ? safeWorkspaceAccount(account) : null;
     }),
     register: publicProcedure.input(workspaceAccountInput).mutation(async ({ input, ctx }) => {
@@ -76,6 +80,7 @@ export const appRouter = router({
     login: publicProcedure.input(z.object({ email: z.string().trim().email().max(320), password: z.string().min(1).max(128) })).mutation(async ({ input, ctx }) => {
       const account = await getWorkspaceAccountByEmail(normalizeEmail(input.email));
       if (!account || !(await verifyPassword(input.password, account.passwordHash))) throw new TRPCError({ code: "UNAUTHORIZED", message: "The email or password is incorrect." });
+      if (account.accessStatus === "blocked") throw new TRPCError({ code: "FORBIDDEN", message: "This workspace has been blocked. Contact CampaignCloud AI support for assistance." });
       await touchWorkspaceAccount(account.id);
       await establishWorkspaceSession(account.id, ctx);
       return safeWorkspaceAccount(account);

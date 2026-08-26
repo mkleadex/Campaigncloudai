@@ -60,3 +60,21 @@
 - [x] Verify an incomplete Boldd webhook payload is ignored end-to-end without changing wallet, transaction, or campaign state.
 - [x] Verify an incomplete Boldd callback is safely acknowledged through the public HTTP webhook route.
 - [x] Assert malformed callbacks leave direct online campaign payment and review statuses unchanged.
+- [ ] Add explicit checkout loading, success, cancellation, and error feedback without changing payment-confirmation rules.
+- [x] Add a restricted finance audit view with searchable and filterable wallet transactions and payment webhook records.
+- [x] Add persistent in-app notifications with administrator broadcast and specific-recipient delivery by registered email or phone.
+- [x] Add administrator user controls for wallet credit/debit, account blocking/unblocking, and auditable adjustments.
+- [x] Add administrator campaign review and delivery/completion status controls that update the customer view live; payment status remains wallet- and provider-verified only.
+- [x] Add dedicated-number inventory, customer assignment, and selection/request behavior for voice campaigns with correct price treatment.
+- [x] Verify administrator-only controls, standard-user updates, and payment/notification/dedicated-number state invariants.
+- [x] Add persistent administrator-managed recipient pricing tiers with quantity ranges, per-recipient pricing, and optional large-volume discounts.
+- [x] Replace fixed client and server pricing calculations with the shared tier configuration and retain calculated campaign totals at creation.
+- [x] Add administrator pricing controls and customer-visible live estimate breakdowns for configured quantity tiers.
+- [ ] Test tier creation, update, removal safeguards, discount calculation, and campaign total consistency across admin and user views.
+- [x] Diagnose and correct the pricing-tier editor so a saved administrator rate change persists and refreshes customer estimates reliably.
+- [x] Move the finance-audit non-administrator redirect out of render and verify role-gated audit access in the browser.
+- [x] Fix the finance-audit conditional hook-order error exposed on a standard-user route visit, then re-test the redirect.
+- [x] Decide whether administrators should have a controlled campaign payment-status action, then implement or document the intentionally review-and-delivery-only workflow and browser-verify customer status updates.
+- [x] Browser-test dedicated-number assignment end to end: an assigned Voice number must avoid the ₦95,000 request fee, while requesting a new number must add the fee; remove all test inventory and accounts afterward.
+- [x] Browser-test campaign lifecycle end to end through an actual in-product funding path, apply administrator review/delivery statuses, verify the customer campaign view, then clean up all temporary records.
+- [x] Browser-test a standard user’s access to `/admin` and `/admin/finance` after the finance-audit redirect fix, then remove the temporary test account.

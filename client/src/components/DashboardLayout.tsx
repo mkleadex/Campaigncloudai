@@ -3,6 +3,7 @@
  * for planning communication campaigns with aggregate-only audience data.
  */
 import Brand from "@/components/Brand";
+import { useAdminData } from "@/contexts/AdminDataContext";
 import { useWorkspaceAuth } from "@/contexts/AuthContext";
 import {
   Bell,
@@ -34,7 +35,7 @@ const navigation = [
 ];
 
 const secondary = [
-  { label: "Notifications", icon: Bell },
+  { label: "Notifications", icon: Bell, href: "/dashboard/notifications" },
   { label: "Profile", icon: UserRound, href: "/dashboard/profile" },
   { label: "Security", icon: ShieldCheck, href: "/dashboard/security" },
   { label: "Support", icon: CircleHelp },
@@ -56,6 +57,7 @@ function NavItem({ item, active, onClick }: { item: (typeof navigation)[number] 
 export default function DashboardLayout({ children, title, eyebrow = "Workspace", action }: Props) {
   const [location, setLocation] = useLocation();
   const { workspace, ready, signOut, isAdmin } = useWorkspaceAuth();
+  const { unreadNotifications } = useAdminData();
   const [open, setOpen] = useState(false);
   const isActive = (href?: string) => Boolean(href && (location === href || (href !== "/dashboard" && location.startsWith(href))));
   const initials = workspace?.fullName.split(" ").filter(Boolean).slice(0, 2).map((name) => name[0]).join("").toUpperCase() || "CC";
@@ -107,7 +109,7 @@ export default function DashboardLayout({ children, title, eyebrow = "Workspace"
         <header className="relative flex min-h-[86px] items-center justify-between overflow-hidden border-b border-[#E1EAEC] bg-white px-5 sm:px-8 lg:px-10">
           <div className="pointer-events-none absolute right-8 top-0 h-px w-44 bg-gradient-to-r from-transparent via-[#2EE6B8] to-transparent" />
           <div className="flex min-w-0 items-center gap-3"><button type="button" onClick={() => setOpen(true)} className="rounded-lg p-2 text-[#34505D] lg:hidden"><Menu className="h-5 w-5" /></button><div><p className="font-mono text-[10px] font-bold uppercase tracking-[0.16em] text-[#91A2AA]">{eyebrow}</p><h1 className="mt-0.5 truncate font-display text-xl font-extrabold tracking-[-0.04em] text-[#0A263C]">{title}</h1></div></div>
-          <div className="flex items-center gap-3">{action}{isAdmin && <Link href="/admin" className="hidden items-center gap-2 rounded-xl border border-[#9FE1D0] bg-[#E7FBF4] px-3 py-2 text-xs font-extrabold text-[#08765E] sm:inline-flex"><Gauge className="h-3.5 w-3.5" />Admin</Link>}<button type="button" className="relative rounded-xl p-2 text-[#54707C] transition-colors hover:bg-[#F0F7F6]"><Bell className="h-5 w-5" /><span className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-[#2EE6B8]" /></button><span title={workspace.fullName} className="grid h-9 w-9 place-items-center rounded-xl bg-[#DDF5EE] font-mono text-xs font-bold text-[#0A8D70]">{initials}</span></div>
+          <div className="flex items-center gap-3">{action}{isAdmin && <Link href="/admin" className="hidden items-center gap-2 rounded-xl border border-[#9FE1D0] bg-[#E7FBF4] px-3 py-2 text-xs font-extrabold text-[#08765E] sm:inline-flex"><Gauge className="h-3.5 w-3.5" />Admin</Link>}<Link href="/dashboard/notifications" aria-label="Open notifications" className="relative rounded-xl p-2 text-[#54707C] transition-colors hover:bg-[#F0F7F6]"><Bell className="h-5 w-5" />{unreadNotifications > 0 && <span className="absolute -right-1 -top-1 grid h-4 min-w-4 place-items-center rounded-full bg-[#0A9372] px-1 font-mono text-[8px] font-bold text-white">{unreadNotifications > 9 ? "9+" : unreadNotifications}</span>}</Link><span title={workspace.fullName} className="grid h-9 w-9 place-items-center rounded-xl bg-[#DDF5EE] font-mono text-xs font-bold text-[#0A8D70]">{initials}</span></div>
         </header>
         <div className="console-canvas mx-auto max-w-[1480px] px-5 py-7 sm:px-8 lg:px-10">{children}</div>
       </main>

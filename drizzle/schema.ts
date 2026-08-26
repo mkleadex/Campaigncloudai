@@ -38,9 +38,49 @@ export const workspaceAccounts = mysqlTable("workspaceAccounts", {
   phone: varchar("phone", { length: 64 }).notNull(),
   passwordHash: varchar("passwordHash", { length: 255 }).notNull(),
   role: mysqlEnum("role", ["user", "admin"]).default("user").notNull(),
+  accessStatus: mysqlEnum("accessStatus", ["active", "blocked"]).default("active").notNull(),
+  blockedReason: varchar("blockedReason", { length: 280 }),
+  blockedAt: timestamp("blockedAt"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
   lastSignedIn: timestamp("lastSignedIn").defaultNow().notNull(),
+});
+
+/** Persistent in-app notifications created by administrators for one user or all users. */
+export const workspaceNotifications = mysqlTable("workspaceNotifications", {
+  id: int("id").autoincrement().primaryKey(),
+  recipientAccountId: int("recipientAccountId").notNull(),
+  title: varchar("title", { length: 140 }).notNull(),
+  body: text("body").notNull(),
+  type: mysqlEnum("type", ["admin", "payment", "campaign", "account"]).notNull().default("admin"),
+  readAt: timestamp("readAt"),
+  createdByAccountId: int("createdByAccountId"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+/** Administrator-controlled dedicated campaign numbers, optionally assigned to a workspace user. */
+export const dedicatedCampaignNumbers = mysqlTable("dedicatedCampaignNumbers", {
+  id: int("id").autoincrement().primaryKey(),
+  number: varchar("number", { length: 32 }).notNull().unique(),
+  label: varchar("label", { length: 100 }),
+  status: mysqlEnum("status", ["available", "assigned", "inactive"]).notNull().default("available"),
+  assignedAccountId: int("assignedAccountId"),
+  assignedByAccountId: int("assignedByAccountId"),
+  assignedAt: timestamp("assignedAt"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+/** Shared administrator-controlled recipient pricing, with an optional upper range and discount. */
+export const campaignPricingTiers = mysqlTable("campaignPricingTiers", {
+  id: int("id").autoincrement().primaryKey(),
+  label: varchar("label", { length: 100 }).notNull(),
+  minQuantity: int("minQuantity").notNull(),
+  maxQuantity: int("maxQuantity"),
+  pricePerRecipient: int("pricePerRecipient").notNull(),
+  discountPercent: int("discountPercent").notNull().default(0),
+  status: mysqlEnum("status", ["active", "inactive"]).notNull().default("active"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
 
 /** Opaque, hashed browser sessions for password-based workspace accounts. */
@@ -135,6 +175,7 @@ export const workspaceCampaigns = mysqlTable("workspaceCampaigns", {
   senderId: varchar("senderId", { length: 32 }),
   message: text("message"),
   dedicatedNumber: mysqlEnum("dedicatedNumber", ["yes", "no"]).notNull().default("no"),
+  dedicatedNumberId: int("dedicatedNumberId"),
   audioKey: varchar("audioKey", { length: 512 }),
   audioUrl: varchar("audioUrl", { length: 1024 }),
   audioDurationSeconds: int("audioDurationSeconds"),
@@ -152,6 +193,9 @@ export type WorkspaceSession = typeof workspaceSessions.$inferSelect;
 export type CampaignState = typeof campaignStates.$inferSelect;
 export type CampaignLga = typeof campaignLgas.$inferSelect;
 export type WorkspaceWallet = typeof workspaceWallets.$inferSelect;
+export type WorkspaceNotification = typeof workspaceNotifications.$inferSelect;
+export type DedicatedCampaignNumber = typeof dedicatedCampaignNumbers.$inferSelect;
+export type CampaignPricingTier = typeof campaignPricingTiers.$inferSelect;
 export type WalletTransaction = typeof walletTransactions.$inferSelect;
 export type PaymentWebhookEvent = typeof paymentWebhookEvents.$inferSelect;
 export type WalletCoupon = typeof walletCoupons.$inferSelect;

@@ -3,10 +3,10 @@
  * so administrator changes are reflected for every signed-in workspace user.
  */
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, or, sql } from "drizzle-orm";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
-import { campaignLgas, campaignStates, paymentSettings, walletCoupons, walletTransactions, workspaceAccounts, workspaceCampaigns, workspaceWallets } from "../drizzle/schema";
+import { campaignLgas, campaignPricingTiers, campaignStates, dedicatedCampaignNumbers, paymentSettings, paymentWebhookEvents, walletCoupons, walletTransactions, workspaceAccounts, workspaceCampaigns, workspaceNotifications, workspaceSessions, workspaceWallets } from "../drizzle/schema";
 import { getDb, getWorkspaceAccountForSession } from "./db";
 import { storagePut } from "./storage";
 import { hashSessionToken, WORKSPACE_SESSION_COOKIE } from "./workspaceAuth";
@@ -34,6 +34,7 @@ async function accountForRequest(ctx: TrpcContext) {
   if (!token) throw new TRPCError({ code: "UNAUTHORIZED", message: "Please sign in to continue." });
   const account = await getWorkspaceAccountForSession(hashSessionToken(decodeURIComponent(token)));
   if (!account) throw new TRPCError({ code: "UNAUTHORIZED", message: "Your session has expired. Please sign in again." });
+  if (account.accessStatus === "blocked") throw new TRPCError({ code: "FORBIDDEN", message: "This workspace has been blocked. Contact CampaignCloud AI support for assistance." });
   return account;
 }
 
@@ -56,15 +57,67 @@ async function ensureWallet(accountId: number) {
   return wallet[0]!;
 }
 
-function paymentRate(quantity: number) {
-  if (quantity >= 50_000) return 80;
-  if (quantity >= 20_000) return 85;
-  if (quantity >= 5_000) return 95;
-  return 100;
+const DEFAULT_PRICING = [
+  { label: "Starter reach", minQuantity: 1, maxQuantity: 4_999, pricePerRecipient: 100, discountPercent: 0 },
+  { label: "Community reach", minQuantity: 5_000, maxQuantity: 19_999, pricePerRecipient: 95, discountPercent: 0 },
+  { label: "Regional reach", minQuantity: 20_000, maxQuantity: 49_999, pricePerRecipient: 85, discountPercent: 0 },
+  { label: "High-volume reach", minQuantity: 50_000, maxQuantity: null, pricePerRecipient: 80, discountPercent: 0 },
+] as const;
+
+async function bootstrapPricing() {
+  const db = await dbOrThrow();
+  const current = await db.select().from(campaignPricingTiers).limit(1);
+  if (current.length) return;
+  await db.insert(campaignPricingTiers).values(DEFAULT_PRICING.map((tier) => ({ ...tier, status: "active" as const })));
+}
+
+async function pricingRows(activeOnly = false) {
+  const db = await dbOrThrow();
+  const rows = activeOnly ? await db.select().from(campaignPricingTiers).where(eq(campaignPricingTiers.status, "active")).orderBy(campaignPricingTiers.minQuantity) : await db.select().from(campaignPricingTiers).orderBy(campaignPricingTiers.minQuantity);
+  return rows;
+}
+
+export function effectiveTierRate(tier: { pricePerRecipient: number; discountPercent: number }) {
+  return Math.round(tier.pricePerRecipient * (100 - tier.discountPercent) / 100);
+}
+
+async function pricingForQuantity(quantity: number) {
+  await bootstrapPricing();
+  const tier = (await pricingRows(true)).find((item) => quantity >= item.minQuantity && (item.maxQuantity === null || quantity <= item.maxQuantity));
+  if (!tier) throw new TRPCError({ code: "BAD_REQUEST", message: "No active administrator pricing tier covers this campaign quantity." });
+  const effectiveRate = effectiveTierRate(tier);
+  return { tier, effectiveRate };
+}
+
+export function hasActivePricingOverlap(input: { minQuantity: number; maxQuantity: number | null }, rows: Array<{ id: number | string; minQuantity: number; maxQuantity: number | null; status: "active" | "inactive" }>, excludingId?: number) {
+  const candidateMax = input.maxQuantity ?? Number.MAX_SAFE_INTEGER;
+  return rows.some((tier) => Number(tier.id) !== Number(excludingId) && tier.status === "active" && input.minQuantity <= (tier.maxQuantity ?? Number.MAX_SAFE_INTEGER) && tier.minQuantity <= candidateMax);
+}
+
+async function assertPricingRange(input: { minQuantity: number; maxQuantity: number | null }, excludingId?: number) {
+  const rows = await pricingRows();
+  const overlaps = hasActivePricingOverlap(input, rows, excludingId);
+  if (overlaps) throw new TRPCError({ code: "BAD_REQUEST", message: "Active pricing tiers cannot overlap. Adjust the quantity range first." });
 }
 
 function campaignReference(id: number) {
   return `CC-${String(id).padStart(6, "0")}`;
+}
+
+function managementReference(prefix: string) {
+  return `${prefix}-${randomBytes(8).toString("hex").toUpperCase()}`;
+}
+
+async function createNotification(input: { recipientAccountId: number; title: string; body: string; type: "admin" | "payment" | "campaign" | "account"; createdByAccountId?: number | null }) {
+  const db = await dbOrThrow();
+  await db.insert(workspaceNotifications).values(input);
+}
+
+async function accountByIdentifier(identifier: string) {
+  const db = await dbOrThrow();
+  const value = identifier.trim();
+  const accounts = await db.select().from(workspaceAccounts).where(or(eq(workspaceAccounts.email, value.toLowerCase()), eq(workspaceAccounts.phone, value))).limit(1);
+  return accounts[0] ?? null;
 }
 
 function requestOrigin(ctx: TrpcContext) {
@@ -105,11 +158,13 @@ async function campaignsFor(accountId: number, all = false) {
   const states = await db.select().from(campaignStates);
   const lgas = await db.select().from(campaignLgas);
   const accounts = all ? await db.select({ id: workspaceAccounts.id, fullName: workspaceAccounts.fullName, email: workspaceAccounts.email }).from(workspaceAccounts) : [];
+  const numbers = await db.select().from(dedicatedCampaignNumbers);
   return rows.map((row) => ({
     ...row,
     reference: campaignReference(row.id),
     stateName: states.find((state) => state.id === row.stateId)?.name ?? "Removed state",
     lgaName: lgas.find((lga) => lga.id === row.lgaId)?.name ?? "Removed local government",
+    dedicatedNumberValue: row.dedicatedNumberId ? numbers.find((number) => number.id === row.dedicatedNumberId)?.number ?? "Assigned number removed" : null,
     account: all ? accounts.find((account) => account.id === row.accountId) ?? null : undefined,
   }));
 }
@@ -118,21 +173,26 @@ export const workspaceManagementRouter = router({
   bootstrap: publicProcedure.mutation(async ({ ctx }) => {
     await accountForRequest(ctx);
     await bootstrapGeography();
+    await bootstrapPricing();
     return { success: true };
   }),
   overview: publicProcedure.query(async ({ ctx }) => {
     const account = await accountForRequest(ctx);
     await bootstrapGeography();
+    await bootstrapPricing();
     const wallet = await ensureWallet(account.id);
-    const [geography, campaigns, transactions, link] = await Promise.all([
+    const [geography, campaigns, transactions, link, notifications, dedicatedNumbers, pricingTiers] = await Promise.all([
       geographyRows(),
       campaignsFor(account.id),
       (await dbOrThrow()).select().from(walletTransactions).where(eq(walletTransactions.accountId, account.id)).orderBy(desc(walletTransactions.createdAt)).limit(25),
       paymentLink(),
+      (await dbOrThrow()).select().from(workspaceNotifications).where(eq(workspaceNotifications.recipientAccountId, account.id)).orderBy(desc(workspaceNotifications.createdAt)).limit(50),
+      (await dbOrThrow()).select().from(dedicatedCampaignNumbers).where(and(eq(dedicatedCampaignNumbers.assignedAccountId, account.id), eq(dedicatedCampaignNumbers.status, "assigned"))).orderBy(desc(dedicatedCampaignNumbers.createdAt)),
+      pricingRows(true),
     ]);
-    return { geography, campaigns, transactions, paymentLink: link, wallet, profile: { fullName: account.fullName, organization: account.organization, email: account.email, phone: account.phone, role: account.role } };
+    return { geography, campaigns, transactions, paymentLink: link, wallet, notifications, dedicatedNumbers, pricingTiers, profile: { fullName: account.fullName, organization: account.organization, email: account.email, phone: account.phone, role: account.role, accessStatus: account.accessStatus } };
   }),
-  createCampaign: publicProcedure.input(z.object({ type: campaignKind, stateId: z.number().int().positive(), lgaId: z.number().int().positive(), requestedQuantity: z.number().int().positive(), senderId: z.string().trim().max(32).optional(), message: z.string().trim().max(1600).optional(), dedicatedNumber: z.boolean().default(false), scheduledFor: z.string().datetime().optional(), audioKey: z.string().max(512).optional(), audioUrl: z.union([z.string().url().max(1024), storedAudioUrl.max(1024)]).optional(), audioDurationSeconds: z.number().int().min(1).max(30).optional() })).mutation(async ({ ctx, input }) => {
+  createCampaign: publicProcedure.input(z.object({ type: campaignKind, stateId: z.number().int().positive(), lgaId: z.number().int().positive(), requestedQuantity: z.number().int().positive(), senderId: z.string().trim().max(32).optional(), message: z.string().trim().max(1600).optional(), dedicatedNumber: z.boolean().optional(), requestDedicatedNumber: z.boolean().optional(), dedicatedNumberId: z.number().int().positive().optional(), scheduledFor: z.string().datetime().optional(), audioKey: z.string().max(512).optional(), audioUrl: z.union([z.string().url().max(1024), storedAudioUrl.max(1024)]).optional(), audioDurationSeconds: z.number().int().min(1).max(30).optional() })).mutation(async ({ ctx, input }) => {
     const account = await accountForRequest(ctx);
     const db = await dbOrThrow();
     const lga = await db.select().from(campaignLgas).where(and(eq(campaignLgas.id, input.lgaId), eq(campaignLgas.stateId, input.stateId))).limit(1);
@@ -140,9 +200,19 @@ export const workspaceManagementRouter = router({
     if (input.requestedQuantity > lga[0].estimatedReach) throw new TRPCError({ code: "BAD_REQUEST", message: "The requested quantity exceeds the configured aggregate reach." });
     if (input.type === "Voice" && (!input.audioKey || !input.audioUrl || !input.audioDurationSeconds)) throw new TRPCError({ code: "BAD_REQUEST", message: "Upload a voice recording of 30 seconds or less before submitting a Voice campaign." });
     if (input.type === "Voice" && (!input.audioKey?.startsWith(`workspace-audio/${account.id}/`) || !input.audioUrl?.includes(input.audioKey))) throw new TRPCError({ code: "BAD_REQUEST", message: "The uploaded voice recording does not belong to this workspace." });
-    const amount = input.requestedQuantity * paymentRate(input.requestedQuantity) + (input.type === "Voice" && input.dedicatedNumber ? 95_000 : 0);
-    const result = await db.insert(workspaceCampaigns).values({ accountId: account.id, type: input.type, stateId: input.stateId, lgaId: input.lgaId, requestedQuantity: input.requestedQuantity, amount, senderId: input.senderId || null, message: input.message || null, dedicatedNumber: input.dedicatedNumber ? "yes" : "no", scheduledFor: input.scheduledFor ? new Date(input.scheduledFor) : null, audioKey: input.audioKey || null, audioUrl: input.audioUrl || null, audioDurationSeconds: input.audioDurationSeconds ?? null, paymentStatus: "unpaid", reviewStatus: "not_submitted", deliveryStatus: "not_scheduled" });
-    return { id: Number(result[0].insertId), amount, paymentStatus: "unpaid" as const };
+    const requestDedicatedNumber = input.requestDedicatedNumber ?? input.dedicatedNumber ?? false;
+    let assignedNumberId: number | null = null;
+    if (input.dedicatedNumberId) {
+      if (input.type !== "Voice") throw new TRPCError({ code: "BAD_REQUEST", message: "Dedicated campaign numbers are available only for Voice campaigns." });
+      const assigned = await db.select().from(dedicatedCampaignNumbers).where(and(eq(dedicatedCampaignNumbers.id, input.dedicatedNumberId), eq(dedicatedCampaignNumbers.assignedAccountId, account.id), eq(dedicatedCampaignNumbers.status, "assigned"))).limit(1);
+      if (!assigned[0]) throw new TRPCError({ code: "BAD_REQUEST", message: "Choose an active dedicated number assigned to this workspace." });
+      assignedNumberId = assigned[0].id;
+    }
+    if (assignedNumberId && requestDedicatedNumber) throw new TRPCError({ code: "BAD_REQUEST", message: "Select an assigned number or request a new number, not both." });
+    const pricing = await pricingForQuantity(input.requestedQuantity);
+    const amount = input.requestedQuantity * pricing.effectiveRate + (input.type === "Voice" && requestDedicatedNumber ? 95_000 : 0);
+    const result = await db.insert(workspaceCampaigns).values({ accountId: account.id, type: input.type, stateId: input.stateId, lgaId: input.lgaId, requestedQuantity: input.requestedQuantity, amount, senderId: input.senderId || null, message: input.message || null, dedicatedNumber: requestDedicatedNumber ? "yes" : "no", dedicatedNumberId: assignedNumberId, scheduledFor: input.scheduledFor ? new Date(input.scheduledFor) : null, audioKey: input.audioKey || null, audioUrl: input.audioUrl || null, audioDurationSeconds: input.audioDurationSeconds ?? null, paymentStatus: "unpaid", reviewStatus: "not_submitted", deliveryStatus: "not_scheduled" });
+    return { id: Number(result[0].insertId), amount, rate: pricing.effectiveRate, pricingTierId: pricing.tier.id, paymentStatus: "unpaid" as const };
   }),
   uploadVoice: publicProcedure.input(z.object({ fileName: z.string().trim().min(1).max(180), contentType: z.enum(["audio/mpeg", "audio/wav", "audio/ogg", "audio/mp4", "audio/webm"]), dataUrl: z.string().min(30).max(20_000_000), durationSeconds: z.number().int().min(1).max(30) })).mutation(async ({ ctx, input }) => {
     const account = await accountForRequest(ctx);
@@ -195,19 +265,160 @@ export const workspaceManagementRouter = router({
     await db.insert(walletTransactions).values({ accountId: account.id, amount: coupon[0].amount, type: "coupon_credit", status: "confirmed", reference: `CPN-${coupon[0].code}`, note: "Coupon wallet funding" });
     return { amount: coupon[0].amount };
   }),
+  notifications: publicProcedure.query(async ({ ctx }) => {
+    const account = await accountForRequest(ctx);
+    const db = await dbOrThrow();
+    return db.select().from(workspaceNotifications).where(eq(workspaceNotifications.recipientAccountId, account.id)).orderBy(desc(workspaceNotifications.createdAt)).limit(100);
+  }),
+  markNotificationRead: publicProcedure.input(z.object({ notificationId: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
+    const account = await accountForRequest(ctx);
+    const db = await dbOrThrow();
+    await db.update(workspaceNotifications).set({ readAt: new Date() }).where(and(eq(workspaceNotifications.id, input.notificationId), eq(workspaceNotifications.recipientAccountId, account.id)));
+    return { success: true };
+  }),
+  markAllNotificationsRead: publicProcedure.mutation(async ({ ctx }) => {
+    const account = await accountForRequest(ctx);
+    const db = await dbOrThrow();
+    await db.update(workspaceNotifications).set({ readAt: new Date() }).where(and(eq(workspaceNotifications.recipientAccountId, account.id), sql`${workspaceNotifications.readAt} IS NULL`));
+    return { success: true };
+  }),
   admin: router({
     dashboard: publicProcedure.query(async ({ ctx }) => {
       await adminForRequest(ctx);
       await bootstrapGeography();
+      await bootstrapPricing();
       const db = await dbOrThrow();
-      const [users, geography, campaigns, coupons, setting] = await Promise.all([
-        db.select({ id: workspaceAccounts.id, fullName: workspaceAccounts.fullName, organization: workspaceAccounts.organization, email: workspaceAccounts.email, phone: workspaceAccounts.phone, role: workspaceAccounts.role, createdAt: workspaceAccounts.createdAt, lastSignedIn: workspaceAccounts.lastSignedIn }).from(workspaceAccounts).orderBy(desc(workspaceAccounts.createdAt)),
+      const [users, geography, campaigns, coupons, setting, numbers, pricingTiers] = await Promise.all([
+        db.select({ id: workspaceAccounts.id, fullName: workspaceAccounts.fullName, organization: workspaceAccounts.organization, email: workspaceAccounts.email, phone: workspaceAccounts.phone, role: workspaceAccounts.role, accessStatus: workspaceAccounts.accessStatus, blockedReason: workspaceAccounts.blockedReason, createdAt: workspaceAccounts.createdAt, lastSignedIn: workspaceAccounts.lastSignedIn }).from(workspaceAccounts).orderBy(desc(workspaceAccounts.createdAt)),
         geographyRows(),
         campaignsFor(0, true),
         db.select().from(walletCoupons).orderBy(desc(walletCoupons.createdAt)).limit(30),
         db.select().from(paymentSettings).orderBy(desc(paymentSettings.updatedAt)).limit(1),
+        db.select().from(dedicatedCampaignNumbers).orderBy(desc(dedicatedCampaignNumbers.createdAt)),
+        pricingRows(),
       ]);
-      return { users, geography, campaigns, coupons, paymentLink: setting[0]?.paymentLink ?? "" };
+      return { users, geography, campaigns, coupons, dedicatedNumbers: numbers, pricingTiers, paymentLink: setting[0]?.paymentLink ?? "" };
+    }),
+    addPricingTier: publicProcedure.input(z.object({ label: z.string().trim().min(2).max(100), minQuantity: z.number().int().positive(), maxQuantity: z.number().int().positive().nullable(), pricePerRecipient: z.number().int().positive().max(10_000_000), discountPercent: z.number().int().min(0).max(100).default(0) }).refine((input) => input.maxQuantity === null || input.maxQuantity >= input.minQuantity, { message: "Maximum quantity must be equal to or greater than minimum quantity." })).mutation(async ({ ctx, input }) => {
+      await adminForRequest(ctx);
+      await bootstrapPricing();
+      await assertPricingRange(input);
+      const db = await dbOrThrow();
+      const result = await db.insert(campaignPricingTiers).values({ ...input, status: "active" });
+      return { id: Number(result[0].insertId) };
+    }),
+    updatePricingTier: publicProcedure.input(z.object({ tierId: z.number().int().positive(), label: z.string().trim().min(2).max(100), minQuantity: z.number().int().positive(), maxQuantity: z.number().int().positive().nullable(), pricePerRecipient: z.number().int().positive().max(10_000_000), discountPercent: z.number().int().min(0).max(100), status: z.enum(["active", "inactive"]) }).refine((input) => input.maxQuantity === null || input.maxQuantity >= input.minQuantity, { message: "Maximum quantity must be equal to or greater than minimum quantity." })).mutation(async ({ ctx, input }) => {
+      await adminForRequest(ctx);
+      await bootstrapPricing();
+      if (input.status === "active") await assertPricingRange(input, input.tierId);
+      const db = await dbOrThrow();
+      const existing = await db.select().from(campaignPricingTiers).where(eq(campaignPricingTiers.id, input.tierId)).limit(1);
+      if (!existing[0]) throw new TRPCError({ code: "NOT_FOUND", message: "Pricing tier not found." });
+      if (existing[0].status === "active" && input.status === "inactive" && (await pricingRows(true)).length <= 1) throw new TRPCError({ code: "BAD_REQUEST", message: "Keep at least one active pricing tier available for campaign estimates." });
+      await db.update(campaignPricingTiers).set({ label: input.label, minQuantity: input.minQuantity, maxQuantity: input.maxQuantity, pricePerRecipient: input.pricePerRecipient, discountPercent: input.discountPercent, status: input.status }).where(eq(campaignPricingTiers.id, input.tierId));
+      return { success: true };
+    }),
+    deletePricingTier: publicProcedure.input(z.object({ tierId: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
+      await adminForRequest(ctx);
+      await bootstrapPricing();
+      const db = await dbOrThrow();
+      const tier = await db.select().from(campaignPricingTiers).where(eq(campaignPricingTiers.id, input.tierId)).limit(1);
+      if (!tier[0]) throw new TRPCError({ code: "NOT_FOUND", message: "Pricing tier not found." });
+      if (tier[0].status === "active" && (await pricingRows(true)).length <= 1) throw new TRPCError({ code: "BAD_REQUEST", message: "Keep at least one active pricing tier available for campaign estimates." });
+      await db.delete(campaignPricingTiers).where(eq(campaignPricingTiers.id, input.tierId));
+      return { success: true };
+    }),
+    financeAudit: publicProcedure.query(async ({ ctx }) => {
+      await adminForRequest(ctx);
+      const db = await dbOrThrow();
+      const [transactions, events, accounts] = await Promise.all([
+        db.select().from(walletTransactions).orderBy(desc(walletTransactions.createdAt)).limit(250),
+        db.select().from(paymentWebhookEvents).orderBy(desc(paymentWebhookEvents.createdAt)).limit(250),
+        db.select({ id: workspaceAccounts.id, fullName: workspaceAccounts.fullName, email: workspaceAccounts.email, phone: workspaceAccounts.phone }).from(workspaceAccounts),
+      ]);
+      return { transactions: transactions.map((transaction) => ({ ...transaction, account: accounts.find((account) => account.id === transaction.accountId) ?? null })), events };
+    }),
+    adjustWallet: publicProcedure.input(z.object({ identifier: z.string().trim().min(5).max(320), amount: z.number().int().min(-50_000_000).max(50_000_000).refine((amount) => amount !== 0), note: z.string().trim().min(3).max(200) })).mutation(async ({ ctx, input }) => {
+      const admin = await adminForRequest(ctx);
+      const account = await accountByIdentifier(input.identifier);
+      if (!account) throw new TRPCError({ code: "NOT_FOUND", message: "No registered user matches that email address or phone number." });
+      const wallet = await ensureWallet(account.id);
+      if (wallet.balance + input.amount < 0) throw new TRPCError({ code: "BAD_REQUEST", message: "This debit exceeds the user’s available wallet balance." });
+      const db = await dbOrThrow();
+      await db.transaction(async (tx) => {
+        await tx.update(workspaceWallets).set({ balance: wallet.balance + input.amount }).where(eq(workspaceWallets.accountId, account.id));
+        await tx.insert(walletTransactions).values({ accountId: account.id, amount: input.amount, type: "admin_adjustment", status: "confirmed", reference: managementReference("ADJ"), note: input.note });
+        await tx.insert(workspaceNotifications).values({ recipientAccountId: account.id, title: input.amount > 0 ? "Wallet credited" : "Wallet debited", body: `${input.amount > 0 ? `₦${input.amount.toLocaleString("en-NG")} was added to` : `₦${Math.abs(input.amount).toLocaleString("en-NG")} was deducted from`} your wallet. Note: ${input.note}`, type: "payment", createdByAccountId: admin.id });
+      });
+      return { balance: wallet.balance + input.amount, fullName: account.fullName };
+    }),
+    setAccountAccess: publicProcedure.input(z.object({ accountId: z.number().int().positive(), accessStatus: z.enum(["active", "blocked"]), reason: z.string().trim().max(280).optional() })).mutation(async ({ ctx, input }) => {
+      const admin = await adminForRequest(ctx);
+      if (input.accountId === admin.id) throw new TRPCError({ code: "BAD_REQUEST", message: "You cannot block your own administrator account." });
+      const db = await dbOrThrow();
+      const account = await db.select().from(workspaceAccounts).where(eq(workspaceAccounts.id, input.accountId)).limit(1);
+      if (!account[0]) throw new TRPCError({ code: "NOT_FOUND", message: "User account not found." });
+      await db.transaction(async (tx) => {
+        await tx.update(workspaceAccounts).set({ accessStatus: input.accessStatus, blockedReason: input.accessStatus === "blocked" ? input.reason || "Account access suspended by an administrator." : null, blockedAt: input.accessStatus === "blocked" ? new Date() : null }).where(eq(workspaceAccounts.id, input.accountId));
+        if (input.accessStatus === "blocked") await tx.delete(workspaceSessions).where(eq(workspaceSessions.accountId, input.accountId));
+        await tx.insert(workspaceNotifications).values({ recipientAccountId: input.accountId, title: input.accessStatus === "blocked" ? "Workspace access suspended" : "Workspace access restored", body: input.accessStatus === "blocked" ? input.reason || "An administrator has suspended this workspace. Contact support for assistance." : "An administrator has restored your workspace access.", type: "account", createdByAccountId: admin.id });
+      });
+      return { success: true };
+    }),
+    sendNotification: publicProcedure.input(z.object({ audience: z.enum(["all", "specific"]), identifier: z.string().trim().max(320).optional(), title: z.string().trim().min(3).max(140), body: z.string().trim().min(3).max(4000) })).mutation(async ({ ctx, input }) => {
+      const admin = await adminForRequest(ctx);
+      const db = await dbOrThrow();
+      let recipients: { id: number }[];
+      if (input.audience === "all") recipients = await db.select({ id: workspaceAccounts.id }).from(workspaceAccounts).where(eq(workspaceAccounts.accessStatus, "active"));
+      else {
+        if (!input.identifier) throw new TRPCError({ code: "BAD_REQUEST", message: "Enter the recipient’s registered email address or phone number." });
+        const account = await accountByIdentifier(input.identifier);
+        if (!account) throw new TRPCError({ code: "NOT_FOUND", message: "No registered user matches that email address or phone number." });
+        recipients = [{ id: account.id }];
+      }
+      if (!recipients.length) throw new TRPCError({ code: "BAD_REQUEST", message: "No active users are available for this notification." });
+      await db.insert(workspaceNotifications).values(recipients.map((recipient) => ({ recipientAccountId: recipient.id, title: input.title, body: input.body, type: "admin" as const, createdByAccountId: admin.id })));
+      return { count: recipients.length };
+    }),
+    updateCampaignStatus: publicProcedure.input(z.object({ campaignId: z.number().int().positive(), reviewStatus: reviewStatus.optional(), deliveryStatus: deliveryStatus.optional() }).refine((input) => Boolean(input.reviewStatus || input.deliveryStatus), { message: "Choose a review or delivery status." })).mutation(async ({ ctx, input }) => {
+      const admin = await adminForRequest(ctx);
+      const db = await dbOrThrow();
+      const campaign = await db.select().from(workspaceCampaigns).where(eq(workspaceCampaigns.id, input.campaignId)).limit(1);
+      if (!campaign[0]) throw new TRPCError({ code: "NOT_FOUND", message: "Campaign request not found." });
+      const current = campaign[0];
+      const nextReview = input.reviewStatus ?? current.reviewStatus;
+      const nextDelivery = input.deliveryStatus ?? current.deliveryStatus;
+      if ((nextReview === "approved" || nextDelivery === "scheduled" || nextDelivery === "completed") && current.paymentStatus !== "paid") throw new TRPCError({ code: "BAD_REQUEST", message: "Only paid campaigns can be approved, scheduled, or completed." });
+      if (nextDelivery === "completed" && nextReview !== "approved") throw new TRPCError({ code: "BAD_REQUEST", message: "Approve the campaign before marking delivery complete." });
+      await db.transaction(async (tx) => {
+        await tx.update(workspaceCampaigns).set({ reviewStatus: nextReview, deliveryStatus: nextDelivery }).where(eq(workspaceCampaigns.id, current.id));
+        await tx.insert(workspaceNotifications).values({ recipientAccountId: current.accountId, title: "Campaign status updated", body: `${campaignReference(current.id)} is now ${nextDelivery !== current.deliveryStatus ? nextDelivery.replace("_", " ") : nextReview.replace("_", " ")}.`, type: "campaign", createdByAccountId: admin.id });
+      });
+      return { success: true };
+    }),
+    addDedicatedNumber: publicProcedure.input(z.object({ number: z.string().trim().min(5).max(32), label: z.string().trim().max(100).optional() })).mutation(async ({ ctx, input }) => {
+      await adminForRequest(ctx);
+      const db = await dbOrThrow();
+      const result = await db.insert(dedicatedCampaignNumbers).values({ number: input.number, label: input.label || null, status: "available" });
+      return { id: Number(result[0].insertId) };
+    }),
+    assignDedicatedNumber: publicProcedure.input(z.object({ numberId: z.number().int().positive(), accountId: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
+      const admin = await adminForRequest(ctx);
+      const db = await dbOrThrow();
+      const [number, account] = await Promise.all([db.select().from(dedicatedCampaignNumbers).where(eq(dedicatedCampaignNumbers.id, input.numberId)).limit(1), db.select().from(workspaceAccounts).where(eq(workspaceAccounts.id, input.accountId)).limit(1)]);
+      if (!number[0] || !account[0]) throw new TRPCError({ code: "NOT_FOUND", message: "Dedicated number or registered user not found." });
+      if (account[0].accessStatus === "blocked") throw new TRPCError({ code: "BAD_REQUEST", message: "Restore the user’s access before assigning a dedicated number." });
+      await db.transaction(async (tx) => {
+        await tx.update(dedicatedCampaignNumbers).set({ status: "assigned", assignedAccountId: account[0].id, assignedByAccountId: admin.id, assignedAt: new Date() }).where(eq(dedicatedCampaignNumbers.id, number[0].id));
+        await tx.insert(workspaceNotifications).values({ recipientAccountId: account[0].id, title: "Dedicated campaign number assigned", body: `${number[0].number} is now available for your Voice campaigns without a new-number request fee.`, type: "admin", createdByAccountId: admin.id });
+      });
+      return { success: true };
+    }),
+    unassignDedicatedNumber: publicProcedure.input(z.object({ numberId: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
+      await adminForRequest(ctx);
+      const db = await dbOrThrow();
+      await db.update(dedicatedCampaignNumbers).set({ status: "available", assignedAccountId: null, assignedByAccountId: null, assignedAt: null }).where(eq(dedicatedCampaignNumbers.id, input.numberId));
+      return { success: true };
     }),
     setPaymentLink: publicProcedure.input(z.object({ paymentLink: z.string().trim().url().max(1024) })).mutation(async ({ ctx, input }) => {
       const account = await adminForRequest(ctx);
