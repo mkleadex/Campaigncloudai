@@ -33,7 +33,8 @@ type AdminDataContextValue = {
   voidCoupon: (couponId: number) => Promise<Result>;
   deleteCampaign: (campaignId: number) => Promise<Result>;
   payCampaignFromWallet: (campaignId: number) => Promise<Result>;
-  createOnlinePaymentIntent: (amount: number) => Promise<{ ok: boolean; message: string; paymentLink?: string }>;
+  createOnlinePaymentIntent: (amount: number) => Promise<{ ok: boolean; message: string; checkoutUrl?: string }>;
+  createOnlineCampaignPayment: (campaignId: number) => Promise<{ ok: boolean; message: string; checkoutUrl?: string }>;
   redeemCoupon: (code: string) => Promise<Result>;
 };
 
@@ -89,7 +90,8 @@ export function AdminDataProvider({ children }: { children: ReactNode }) {
     voidCoupon: async (couponId) => { try { await voidCouponMutation.mutateAsync({ couponId }); await refresh(); return { ok: true, message: "Coupon voided." }; } catch (error) { return failure(error); } },
     deleteCampaign: async (campaignId) => { try { await deleteCampaignMutation.mutateAsync({ campaignId }); await refresh(); return { ok: true, message: "Campaign removed from the shared record." }; } catch (error) { return failure(error); } },
     payCampaignFromWallet: async (campaignId) => { try { await payCampaignMutation.mutateAsync({ campaignId }); await refresh(); return { ok: true, message: "Wallet payment recorded. The campaign is now pending administrative review." }; } catch (error) { return failure(error); } },
-    createOnlinePaymentIntent: async (amount) => { try { const intent = await paymentIntentMutation.mutateAsync({ amount }); await refresh(); return { ok: true, paymentLink: intent.paymentLink, message: `Payment request ${intent.reference} is pending external confirmation.` }; } catch (error) { return failure(error); } },
+    createOnlinePaymentIntent: async (amount) => { try { const intent = await paymentIntentMutation.mutateAsync({ amount }); await refresh(); return { ok: true, checkoutUrl: intent.checkoutUrl, message: `Secure Boldd checkout ${intent.reference} is ready. Your wallet updates after provider verification.` }; } catch (error) { return failure(error); } },
+    createOnlineCampaignPayment: async (campaignId) => { try { const intent = await paymentIntentMutation.mutateAsync({ campaignId }); await refresh(); return { ok: true, checkoutUrl: intent.checkoutUrl, message: `Secure Boldd checkout ${intent.reference} is ready. The campaign moves to review only after payment verification.` }; } catch (error) { return failure(error); } },
     redeemCoupon: async (code) => { try { const result = await redeemCouponMutation.mutateAsync({ code }); await refresh(); return { ok: true, message: `₦${result.amount.toLocaleString("en-NG")} was added to your wallet.` }; } catch (error) { return failure(error); } },
   }), [addLgaMutation, addStateMutation, admin.isLoading, campaigns, coupons, createCouponMutation, deleteCampaignMutation, deleteLgaMutation, deleteStateMutation, geography, isAdmin, overview.data?.wallet, overview.isLoading, payCampaignMutation, paymentIntentMutation, paymentLink, paymentLinkMutation, redeemCouponMutation, refresh, transactions, updateReachMutation, users, voidCouponMutation]);
 

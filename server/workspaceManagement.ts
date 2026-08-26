@@ -12,6 +12,7 @@ import { storagePut } from "./storage";
 import { hashSessionToken, WORKSPACE_SESSION_COOKIE } from "./workspaceAuth";
 import { publicProcedure, router } from "./_core/trpc";
 import type { TrpcContext } from "./_core/context";
+import { createBolddCheckout, newBolddReference } from "./bolddPayments";
 
 const campaignKind = z.enum(["SMS", "Voice"]);
 const paymentStatus = z.enum(["unpaid", "pending_online", "paid"]);
@@ -64,6 +65,14 @@ function paymentRate(quantity: number) {
 
 function campaignReference(id: number) {
   return `CC-${String(id).padStart(6, "0")}`;
+}
+
+function requestOrigin(ctx: TrpcContext) {
+  const forwarded = ctx.req.headers["x-forwarded-proto"];
+  const protocol = (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(",")[0] || ctx.req.protocol || "https";
+  const host = ctx.req.get("host");
+  if (!host) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Unable to establish the payment return address." });
+  return `${protocol}://${host}`;
 }
 
 async function geographyRows() {
@@ -150,6 +159,7 @@ export const workspaceManagementRouter = router({
     const campaign = await db.select().from(workspaceCampaigns).where(and(eq(workspaceCampaigns.id, input.campaignId), eq(workspaceCampaigns.accountId, account.id))).limit(1);
     if (!campaign[0]) throw new TRPCError({ code: "NOT_FOUND", message: "Campaign request not found." });
     if (campaign[0].paymentStatus === "paid") throw new TRPCError({ code: "BAD_REQUEST", message: "This campaign has already been paid." });
+    if (campaign[0].paymentStatus === "pending_online") throw new TRPCError({ code: "BAD_REQUEST", message: "This campaign is awaiting Boldd payment verification. Please wait before choosing another payment method." });
     const wallet = await ensureWallet(account.id);
     if (wallet.balance < campaign[0].amount) throw new TRPCError({ code: "BAD_REQUEST", message: "Your wallet balance is too low. Fund the wallet or redeem a coupon first." });
     await db.update(workspaceWallets).set({ balance: wallet.balance - campaign[0].amount }).where(eq(workspaceWallets.accountId, account.id));
@@ -157,14 +167,22 @@ export const workspaceManagementRouter = router({
     await db.insert(walletTransactions).values({ accountId: account.id, amount: -campaign[0].amount, type: "campaign_debit", status: "confirmed", reference: `CMP-${campaignReference(campaign[0].id)}`, note: `Payment for ${campaignReference(campaign[0].id)}` });
     return { success: true };
   }),
-  createOnlinePaymentIntent: publicProcedure.input(z.object({ amount: z.number().int().positive().max(50_000_000) })).mutation(async ({ ctx, input }) => {
+  createOnlinePaymentIntent: publicProcedure.input(z.object({ amount: z.number().int().positive().max(50_000_000).optional(), campaignId: z.number().int().positive().optional() }).refine((input) => Boolean(input.campaignId || input.amount), { message: "Enter an amount or choose a campaign to pay." })).mutation(async ({ ctx, input }) => {
     const account = await accountForRequest(ctx);
     const link = await paymentLink();
     if (!link) throw new TRPCError({ code: "BAD_REQUEST", message: "Online funding is not configured yet. Contact the administrator for a payment link or coupon." });
     const db = await dbOrThrow();
-    const reference = `PAY-${randomBytes(6).toString("hex").toUpperCase()}`;
-    await db.insert(walletTransactions).values({ accountId: account.id, amount: input.amount, type: "online_payment", status: "pending", reference, note: "Awaiting external payment confirmation" });
-    return { reference, paymentLink: link };
+    const campaign = input.campaignId ? (await db.select().from(workspaceCampaigns).where(and(eq(workspaceCampaigns.id, input.campaignId), eq(workspaceCampaigns.accountId, account.id))).limit(1))[0] : null;
+    if (input.campaignId && !campaign) throw new TRPCError({ code: "NOT_FOUND", message: "Campaign request not found." });
+    if (campaign?.paymentStatus === "paid") throw new TRPCError({ code: "BAD_REQUEST", message: "This campaign has already been paid." });
+    if (campaign?.paymentStatus === "pending_online") throw new TRPCError({ code: "BAD_REQUEST", message: "This campaign is already awaiting payment confirmation." });
+    const amount = campaign?.amount ?? input.amount!;
+    const reference = newBolddReference();
+    const checkout = await createBolddCheckout({ fullName: account.fullName, email: account.email, phone: account.phone, amount, reference, redirectUrl: `${requestOrigin(ctx)}/dashboard/${campaign ? "campaigns" : "wallet"}?payment=return` }).catch((error: unknown) => { throw new TRPCError({ code: "BAD_GATEWAY", message: error instanceof Error ? error.message : "Unable to begin the secure Boldd checkout." }); });
+    await ensureWallet(account.id);
+    await db.insert(walletTransactions).values({ accountId: account.id, campaignId: campaign?.id ?? null, amount, type: "online_payment", status: "pending", reference, provider: "boldd", providerReference: checkout.providerReference, note: campaign ? `Awaiting Boldd payment for ${campaignReference(campaign.id)}` : "Awaiting Boldd wallet funding confirmation" });
+    if (campaign) await db.update(workspaceCampaigns).set({ paymentStatus: "pending_online" }).where(eq(workspaceCampaigns.id, campaign.id));
+    return { reference, checkoutUrl: checkout.checkoutUrl };
   }),
   redeemCoupon: publicProcedure.input(z.object({ code: z.string().trim().min(4).max(64) })).mutation(async ({ ctx, input }) => {
     const account = await accountForRequest(ctx);

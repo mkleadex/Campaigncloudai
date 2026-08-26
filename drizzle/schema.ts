@@ -78,11 +78,28 @@ export const workspaceWallets = mysqlTable("workspaceWallets", {
 export const walletTransactions = mysqlTable("walletTransactions", {
   id: int("id").autoincrement().primaryKey(),
   accountId: int("accountId").notNull(),
+  campaignId: int("campaignId"),
   amount: int("amount").notNull(),
   type: mysqlEnum("type", ["online_payment", "coupon_credit", "campaign_debit", "admin_adjustment"]).notNull(),
   status: mysqlEnum("status", ["pending", "confirmed", "void"]).notNull().default("pending"),
   reference: varchar("reference", { length: 128 }).notNull().unique(),
+  provider: varchar("provider", { length: 40 }),
+  providerReference: varchar("providerReference", { length: 160 }),
   note: varchar("note", { length: 280 }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+/** Immutable delivery trail for provider callbacks and their server-side verification outcome. */
+export const paymentWebhookEvents = mysqlTable("paymentWebhookEvents", {
+  id: int("id").autoincrement().primaryKey(),
+  provider: varchar("provider", { length: 40 }).notNull(),
+  providerReference: varchar("providerReference", { length: 160 }),
+  eventType: varchar("eventType", { length: 80 }),
+  processingStatus: mysqlEnum("processingStatus", ["received", "verified", "rejected", "processed", "ignored"]).notNull(),
+  walletTransactionId: int("walletTransactionId"),
+  payload: text("payload"),
+  verificationPayload: text("verificationPayload"),
+  detail: varchar("detail", { length: 280 }),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
 
@@ -136,5 +153,6 @@ export type CampaignState = typeof campaignStates.$inferSelect;
 export type CampaignLga = typeof campaignLgas.$inferSelect;
 export type WorkspaceWallet = typeof workspaceWallets.$inferSelect;
 export type WalletTransaction = typeof walletTransactions.$inferSelect;
+export type PaymentWebhookEvent = typeof paymentWebhookEvents.$inferSelect;
 export type WalletCoupon = typeof walletCoupons.$inferSelect;
 export type WorkspaceCampaign = typeof workspaceCampaigns.$inferSelect;
