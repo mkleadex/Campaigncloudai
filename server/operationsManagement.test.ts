@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { campaignLgas, campaignPricingTiers, campaignStates, dedicatedCampaignNumbers, walletTransactions, workspaceAccounts, workspaceCampaigns, workspaceNotifications, workspaceSessions, workspaceWallets } from "../drizzle/schema";
+import { campaignLgas, campaignPricingTiers, campaignStates, dedicatedCampaignNumbers, trainingGuidance, walletTransactions, workspaceAccounts, workspaceCampaigns, workspaceNotifications, workspaceSessions, workspaceWallets } from "../drizzle/schema";
 import { getDb } from "./db";
 import { appRouter } from "./routers";
 import type { TrpcContext } from "./_core/context";
@@ -17,6 +17,7 @@ describe.runIf(Boolean(process.env.DATABASE_URL))("administrator operational con
     const userId = Number(userResult[0].insertId);
     const sessionToken = `operation-test-${nonce}`;
     const userSessionToken = `operation-user-test-${nonce}`;
+    const originalTrainingGuidance = await db.select().from(trainingGuidance);
 
     try {
       await db.insert(workspaceWallets).values({ accountId: userId, balance: 0 });
@@ -31,11 +32,16 @@ describe.runIf(Boolean(process.env.DATABASE_URL))("administrator operational con
       const userCtx = { req: { headers: { cookie: `${WORKSPACE_SESSION_COOKIE}=${userSessionToken}` }, protocol: "https", get: () => "example.test" }, res: { clearCookie: () => undefined, cookie: () => undefined } } as unknown as TrpcContext;
       const userCaller = appRouter.createCaller(userCtx);
 
+      await caller.workspace.admin.saveTrainingGuidance({ title: "QA campaign guide", description: "A safe training guide for normal SMS, Manual SMS, and Voice campaigns.", videoUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", active: "yes" });
+      const overviewWithGuidance = await userCaller.workspace.overview();
+      expect(overviewWithGuidance.trainingGuidance).toMatchObject({ title: "QA campaign guide", active: "yes", videoUrl: "https://www.youtube.com/embed/dQw4w9WgXcQ" });
+      await expect(userCaller.workspace.admin.saveTrainingGuidance({ title: "Blocked write", description: "A standard user must not be able to replace the published campaign guidance.", videoUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", active: "yes" })).rejects.toThrow("Administrator access is required");
+
       const overview = await userCaller.workspace.overview();
       const tier = overview.pricingTiers.find((item) => 10 >= item.minQuantity && (item.maxQuantity === null || 10 <= item.maxQuantity));
       expect(tier).toBeDefined();
       const expectedRate = Math.round((tier?.pricePerRecipient ?? 0) * (100 - (tier?.discountPercent ?? 0)) / 100);
-      const createdCampaign = await userCaller.workspace.createCampaign({ type: "SMS", stateId, lgaId, requestedQuantity: 10, senderId: "QA", message: "Operational lifecycle validation" });
+      const createdCampaign = await userCaller.workspace.createCampaign({ type: "SMS", stateId, lgaId, requestedQuantity: 10, senderId: "QA", message: "Operational lifecycle validation", scheduledFor: new Date(Date.now() + 49 * 60 * 60 * 1_000).toISOString() });
       expect(createdCampaign.rate).toBe(expectedRate);
       expect(createdCampaign.amount).toBe(10 * expectedRate);
 
@@ -104,6 +110,8 @@ describe.runIf(Boolean(process.env.DATABASE_URL))("administrator operational con
       const restored = await db.select().from(workspaceAccounts).where(eq(workspaceAccounts.id, userId)).limit(1);
       expect(restored[0]?.accessStatus).toBe("active");
     } finally {
+      await db.delete(trainingGuidance);
+      if (originalTrainingGuidance.length) await db.insert(trainingGuidance).values(originalTrainingGuidance);
       await db.delete(workspaceCampaigns).where(eq(workspaceCampaigns.accountId, userId));
       await db.delete(workspaceNotifications).where(eq(workspaceNotifications.recipientAccountId, userId));
       await db.delete(walletTransactions).where(eq(walletTransactions.accountId, userId));

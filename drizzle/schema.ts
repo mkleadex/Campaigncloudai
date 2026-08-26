@@ -253,6 +253,18 @@ export const paymentSettings = mysqlTable("paymentSettings", {
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
 
+/** Singleton administrator-managed campaign guidance displayed to signed-in users. */
+export const trainingGuidance = mysqlTable("trainingGuidance", {
+  id: int("id").autoincrement().primaryKey(),
+  title: varchar("title", { length: 160 }).notNull(),
+  description: text("description").notNull(),
+  videoUrl: varchar("videoUrl", { length: 1024 }).notNull(),
+  active: mysqlEnum("active", ["yes", "no"]).notNull().default("no"),
+  updatedByAccountId: int("updatedByAccountId").notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
 /** User-submitted campaign requests and optional securely stored voice-recording metadata. */
 export const workspaceCampaigns = mysqlTable("workspaceCampaigns", {
   id: int("id").autoincrement().primaryKey(),
@@ -273,6 +285,8 @@ export const workspaceCampaigns = mysqlTable("workspaceCampaigns", {
   reviewStatus: mysqlEnum("reviewStatus", ["not_submitted", "pending_review", "approved", "rejected"]).notNull().default("not_submitted"),
   deliveryStatus: mysqlEnum("deliveryStatus", ["not_scheduled", "scheduled", "completed"]).notNull().default("not_scheduled"),
   scheduledFor: timestamp("scheduledFor"),
+  scheduleType: mysqlEnum("scheduleType", ["standard", "urgent"]).notNull().default("standard"),
+  urgentReason: varchar("urgentReason", { length: 500 }),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
@@ -294,4 +308,5 @@ export type ManualSmsDeliveryReport = typeof manualSmsDeliveryReports.$inferSele
 export type WalletTransaction = typeof walletTransactions.$inferSelect;
 export type PaymentWebhookEvent = typeof paymentWebhookEvents.$inferSelect;
 export type WalletCoupon = typeof walletCoupons.$inferSelect;
+export type TrainingGuidance = typeof trainingGuidance.$inferSelect;
 export type WorkspaceCampaign = typeof workspaceCampaigns.$inferSelect;

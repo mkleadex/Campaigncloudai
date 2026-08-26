@@ -6,7 +6,7 @@ import { TRPCError } from "@trpc/server";
 import { and, desc, eq, or, sql } from "drizzle-orm";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
-import { campaignLgas, campaignPricingTiers, campaignStates, dashboardShortcutPreferences, dedicatedCampaignNumbers, manualSmsCampaigns, manualSmsDeliveryReports, manualSmsPricing, manualSmsProviderBatches, manualSmsReportPresets, paymentSettings, paymentWebhookEvents, walletCoupons, walletTransactions, workspaceAccounts, workspaceCampaigns, workspaceNotifications, workspaceSessions, workspaceWallets } from "../drizzle/schema";
+import { campaignLgas, campaignPricingTiers, campaignStates, dashboardShortcutPreferences, dedicatedCampaignNumbers, manualSmsCampaigns, manualSmsDeliveryReports, manualSmsPricing, manualSmsProviderBatches, manualSmsReportPresets, paymentSettings, paymentWebhookEvents, trainingGuidance, walletCoupons, walletTransactions, workspaceAccounts, workspaceCampaigns, workspaceNotifications, workspaceSessions, workspaceWallets } from "../drizzle/schema";
 import { getDb, getWorkspaceAccountForSession } from "./db";
 import { storagePut } from "./storage";
 import { hashSessionToken, WORKSPACE_SESSION_COOKIE } from "./workspaceAuth";
@@ -19,11 +19,13 @@ const campaignKind = z.enum(["SMS", "Voice"]);
 const paymentStatus = z.enum(["unpaid", "pending_online", "paid"]);
 const reviewStatus = z.enum(["not_submitted", "pending_review", "approved", "rejected"]);
 const deliveryStatus = z.enum(["not_scheduled", "scheduled", "completed"]);
+const campaignScheduleType = z.enum(["standard", "urgent"]);
 const storedAudioUrl = z.string().regex(/^\/manus-storage\/workspace-audio\/\d+\//, "Audio must be a stored workspace recording.");
 const reportPresetStatus = z.enum(["all", "undelivered", "pending", "delivered"]);
 const reportPresetDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a valid report date.").nullable().optional();
 const DASHBOARD_SHORTCUT_IDS = ["new-sms", "manual-sms", "new-voice", "campaigns", "wallet", "transactions"] as const;
 const dashboardShortcutId = z.enum(DASHBOARD_SHORTCUT_IDS);
+export const STANDARD_CAMPAIGN_LEAD_MS = 48 * 60 * 60 * 1_000;
 
 const DEFAULT_GEOGRAPHY = [
   { name: "Lagos", lgas: [{ name: "Ikeja", estimatedReach: 20000 }, { name: "Surulere", estimatedReach: 18000 }] },
@@ -133,6 +135,46 @@ function managementReference(prefix: string) {
   return `${prefix}-${randomBytes(8).toString("hex").toUpperCase()}`;
 }
 
+export function validateCampaignSchedule(input: { scheduledFor: string; urgentRequest: boolean; urgentReason?: string }, now = new Date()) {
+  const scheduledFor = new Date(input.scheduledFor);
+  if (Number.isNaN(scheduledFor.getTime())) throw new TRPCError({ code: "BAD_REQUEST", message: "Choose a valid campaign delivery date and time." });
+  if (scheduledFor.getTime() <= now.getTime()) throw new TRPCError({ code: "BAD_REQUEST", message: "Choose a future campaign delivery date and time." });
+  const urgentReason = input.urgentReason?.trim() ?? "";
+  if (input.urgentRequest) {
+    if (urgentReason.length < 10) throw new TRPCError({ code: "BAD_REQUEST", message: "Briefly explain why this urgent request needs same-day handling." });
+    return { scheduledFor, scheduleType: "urgent" as const, urgentReason };
+  }
+  if (scheduledFor.getTime() < now.getTime() + STANDARD_CAMPAIGN_LEAD_MS) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "Standard campaigns must be scheduled at least 48 hours in advance. Use the urgent request option if same-day handling is needed." });
+  }
+  return { scheduledFor, scheduleType: "standard" as const, urgentReason: null };
+}
+
+export function normalizeTrainingVideoUrl(value: string) {
+  let url: URL;
+  try { url = new URL(value.trim()); } catch { throw new TRPCError({ code: "BAD_REQUEST", message: "Enter a valid HTTPS video link." }); }
+  if (url.protocol !== "https:" || url.username || url.password) throw new TRPCError({ code: "BAD_REQUEST", message: "Use a secure HTTPS video link." });
+  const host = url.hostname.toLowerCase();
+  const videoId = (candidate: string | null) => candidate && /^[A-Za-z0-9_-]{6,32}$/.test(candidate) ? candidate : null;
+  if (["youtube.com", "www.youtube.com", "m.youtube.com"].includes(host)) {
+    const candidate = url.pathname === "/watch" ? url.searchParams.get("v") : url.pathname.split("/").filter(Boolean).at(-1) ?? null;
+    const id = videoId(candidate);
+    if (!id) throw new TRPCError({ code: "BAD_REQUEST", message: "Enter a complete YouTube video link." });
+    return `https://www.youtube.com/embed/${id}`;
+  }
+  if (host === "youtu.be") {
+    const id = videoId(url.pathname.split("/").filter(Boolean)[0] ?? null);
+    if (!id) throw new TRPCError({ code: "BAD_REQUEST", message: "Enter a complete YouTube video link." });
+    return `https://www.youtube.com/embed/${id}`;
+  }
+  if (["vimeo.com", "www.vimeo.com", "player.vimeo.com"].includes(host)) {
+    const id = url.pathname.split("/").filter(Boolean).find((part) => /^\d{1,20}$/.test(part));
+    if (!id) throw new TRPCError({ code: "BAD_REQUEST", message: "Enter a complete Vimeo video link." });
+    return `https://player.vimeo.com/video/${id}`;
+  }
+  return url.toString();
+}
+
 async function createNotification(input: { recipientAccountId: number; title: string; body: string; type: "admin" | "payment" | "campaign" | "account"; createdByAccountId?: number | null }) {
   const db = await dbOrThrow();
   await db.insert(workspaceNotifications).values(input);
@@ -175,6 +217,12 @@ async function paymentLink() {
   const db = await dbOrThrow();
   const setting = await db.select().from(paymentSettings).orderBy(desc(paymentSettings.updatedAt)).limit(1);
   return setting[0]?.paymentLink ?? null;
+}
+
+async function latestTrainingGuidance(includeInactive = false) {
+  const db = await dbOrThrow();
+  const row = (await db.select().from(trainingGuidance).orderBy(desc(trainingGuidance.updatedAt)).limit(1))[0] ?? null;
+  return row && (includeInactive || row.active === "yes") ? row : null;
 }
 
 async function campaignsFor(accountId: number, all = false) {
@@ -262,7 +310,7 @@ export const workspaceManagementRouter = router({
     await bootstrapGeography();
     await bootstrapPricing();
     const wallet = await ensureWallet(account.id);
-    const [geography, campaigns, transactions, link, notifications, dedicatedNumbers, pricingTiers, manualSmsPricingRow, manualSmsCampaigns, reportPresets, shortcutPreferences] = await Promise.all([
+    const [geography, campaigns, transactions, link, notifications, dedicatedNumbers, pricingTiers, manualSmsPricingRow, manualSmsCampaigns, reportPresets, shortcutPreferences, guidance] = await Promise.all([
       geographyRows(),
       campaignsFor(account.id),
       (await dbOrThrow()).select().from(walletTransactions).where(eq(walletTransactions.accountId, account.id)).orderBy(desc(walletTransactions.createdAt)).limit(25),
@@ -274,15 +322,26 @@ export const workspaceManagementRouter = router({
       manualSmsSummariesFor(account.id),
       (await dbOrThrow()).select().from(manualSmsReportPresets).where(eq(manualSmsReportPresets.accountId, account.id)).orderBy(desc(manualSmsReportPresets.updatedAt)).limit(30),
       shortcutPreferencesFor(account.id),
+      latestTrainingGuidance(),
     ]);
-    return { geography, campaigns, transactions, paymentLink: link, wallet, notifications, dedicatedNumbers, pricingTiers, manualSmsPricing: manualSmsPricingRow, manualSmsCampaigns, reportPresets, shortcutPreferences, profile: { fullName: account.fullName, organization: account.organization, email: account.email, phone: account.phone, role: account.role, accessStatus: account.accessStatus } };
+    return { geography, campaigns, transactions, paymentLink: link, wallet, notifications, dedicatedNumbers, pricingTiers, manualSmsPricing: manualSmsPricingRow, manualSmsCampaigns, reportPresets, shortcutPreferences, trainingGuidance: guidance, profile: { fullName: account.fullName, organization: account.organization, email: account.email, phone: account.phone, role: account.role, accessStatus: account.accessStatus } };
   }),
-  createCampaign: publicProcedure.input(z.object({ type: campaignKind, stateId: z.number().int().positive(), lgaId: z.number().int().positive(), requestedQuantity: z.number().int().positive(), senderId: z.string().trim().max(32).optional(), message: z.string().trim().max(1600).optional(), dedicatedNumber: z.boolean().optional(), requestDedicatedNumber: z.boolean().optional(), dedicatedNumberId: z.number().int().positive().optional(), scheduledFor: z.string().datetime().optional(), audioKey: z.string().max(512).optional(), audioUrl: z.union([z.string().url().max(1024), storedAudioUrl.max(1024)]).optional(), audioDurationSeconds: z.number().int().min(1).max(30).optional() })).mutation(async ({ ctx, input }) => {
+  updateProfile: publicProcedure.input(z.object({ organization: z.string().trim().max(200) })).mutation(async ({ ctx, input }) => {
+    const account = await accountForRequest(ctx);
+    const db = await dbOrThrow();
+    const organization = input.organization || "Individual workspace";
+    await db.update(workspaceAccounts).set({ organization }).where(eq(workspaceAccounts.id, account.id));
+    return { organization };
+  }),
+  createCampaign: publicProcedure.input(z.object({ type: campaignKind, stateId: z.number().int().positive(), lgaId: z.number().int().positive(), requestedQuantity: z.number().int().positive(), senderId: z.string().trim().max(32).optional(), message: z.string().trim().max(1600).optional(), dedicatedNumber: z.boolean().optional(), requestDedicatedNumber: z.boolean().optional(), dedicatedNumberId: z.number().int().positive().optional(), scheduledFor: z.string().datetime(), urgentRequest: z.boolean().default(false), urgentReason: z.string().trim().max(500).optional(), audioKey: z.string().max(512).optional(), audioUrl: z.union([z.string().url().max(1024), storedAudioUrl.max(1024)]).optional(), audioDurationSeconds: z.number().int().min(1).max(30).optional() })).mutation(async ({ ctx, input }) => {
     const account = await accountForRequest(ctx);
     const db = await dbOrThrow();
     const lga = await db.select().from(campaignLgas).where(and(eq(campaignLgas.id, input.lgaId), eq(campaignLgas.stateId, input.stateId))).limit(1);
     if (!lga[0]) throw new TRPCError({ code: "BAD_REQUEST", message: "Choose an active state and local government." });
     if (input.requestedQuantity > lga[0].estimatedReach) throw new TRPCError({ code: "BAD_REQUEST", message: "The requested quantity exceeds the configured aggregate reach." });
+    if (input.type === "SMS" && !input.senderId) throw new TRPCError({ code: "BAD_REQUEST", message: "Enter a sender ID before submitting an SMS campaign." });
+    if (input.type === "SMS" && !input.message) throw new TRPCError({ code: "BAD_REQUEST", message: "Write a message before submitting an SMS campaign." });
+    const schedule = validateCampaignSchedule(input);
     if (input.type === "Voice" && (!input.audioKey || !input.audioUrl || !input.audioDurationSeconds)) throw new TRPCError({ code: "BAD_REQUEST", message: "Upload a voice recording of 30 seconds or less before submitting a Voice campaign." });
     if (input.type === "Voice" && (!input.audioKey?.startsWith(`workspace-audio/${account.id}/`) || !input.audioUrl?.includes(input.audioKey))) throw new TRPCError({ code: "BAD_REQUEST", message: "The uploaded voice recording does not belong to this workspace." });
     const requestDedicatedNumber = input.requestDedicatedNumber ?? input.dedicatedNumber ?? false;
@@ -296,7 +355,7 @@ export const workspaceManagementRouter = router({
     if (assignedNumberId && requestDedicatedNumber) throw new TRPCError({ code: "BAD_REQUEST", message: "Select an assigned number or request a new number, not both." });
     const pricing = await pricingForQuantity(input.requestedQuantity);
     const amount = input.requestedQuantity * pricing.effectiveRate + (input.type === "Voice" && requestDedicatedNumber ? 95_000 : 0);
-    const result = await db.insert(workspaceCampaigns).values({ accountId: account.id, type: input.type, stateId: input.stateId, lgaId: input.lgaId, requestedQuantity: input.requestedQuantity, amount, senderId: input.senderId || null, message: input.message || null, dedicatedNumber: requestDedicatedNumber ? "yes" : "no", dedicatedNumberId: assignedNumberId, scheduledFor: input.scheduledFor ? new Date(input.scheduledFor) : null, audioKey: input.audioKey || null, audioUrl: input.audioUrl || null, audioDurationSeconds: input.audioDurationSeconds ?? null, paymentStatus: "unpaid", reviewStatus: "not_submitted", deliveryStatus: "not_scheduled" });
+    const result = await db.insert(workspaceCampaigns).values({ accountId: account.id, type: input.type, stateId: input.stateId, lgaId: input.lgaId, requestedQuantity: input.requestedQuantity, amount, senderId: input.senderId || null, message: input.message || null, dedicatedNumber: requestDedicatedNumber ? "yes" : "no", dedicatedNumberId: assignedNumberId, scheduledFor: schedule.scheduledFor, scheduleType: schedule.scheduleType, urgentReason: schedule.urgentReason, audioKey: input.audioKey || null, audioUrl: input.audioUrl || null, audioDurationSeconds: input.audioDurationSeconds ?? null, paymentStatus: "unpaid", reviewStatus: "not_submitted", deliveryStatus: "not_scheduled" });
     return { id: Number(result[0].insertId), amount, rate: pricing.effectiveRate, pricingTierId: pricing.tier.id, paymentStatus: "unpaid" as const };
   }),
   uploadVoice: publicProcedure.input(z.object({ fileName: z.string().trim().min(1).max(180), contentType: z.enum(["audio/mpeg", "audio/wav", "audio/ogg", "audio/mp4", "audio/webm"]), dataUrl: z.string().min(30).max(20_000_000), durationSeconds: z.number().int().min(1).max(30) })).mutation(async ({ ctx, input }) => {
@@ -412,7 +471,7 @@ export const workspaceManagementRouter = router({
       await bootstrapGeography();
       await bootstrapPricing();
       const db = await dbOrThrow();
-      const [users, geography, campaigns, coupons, setting, numbers, pricingTiers, manualSmsPricingRow, manualSmsCampaigns] = await Promise.all([
+      const [users, geography, campaigns, coupons, setting, numbers, pricingTiers, manualSmsPricingRow, manualSmsCampaigns, guidance] = await Promise.all([
         db.select({ id: workspaceAccounts.id, fullName: workspaceAccounts.fullName, organization: workspaceAccounts.organization, email: workspaceAccounts.email, phone: workspaceAccounts.phone, role: workspaceAccounts.role, accessStatus: workspaceAccounts.accessStatus, blockedReason: workspaceAccounts.blockedReason, createdAt: workspaceAccounts.createdAt, lastSignedIn: workspaceAccounts.lastSignedIn }).from(workspaceAccounts).orderBy(desc(workspaceAccounts.createdAt)),
         geographyRows(),
         campaignsFor(0, true),
@@ -422,8 +481,9 @@ export const workspaceManagementRouter = router({
         pricingRows(),
         getManualSmsPricing(),
         manualSmsSummariesFor(0, true),
+        latestTrainingGuidance(true),
       ]);
-      return { users, geography, campaigns, coupons, dedicatedNumbers: numbers, pricingTiers, manualSmsPricing: manualSmsPricingRow, manualSmsCampaigns, paymentLink: setting[0]?.paymentLink ?? "" };
+      return { users, geography, campaigns, coupons, dedicatedNumbers: numbers, pricingTiers, manualSmsPricing: manualSmsPricingRow, manualSmsCampaigns, trainingGuidance: guidance, paymentLink: setting[0]?.paymentLink ?? "" };
     }),
     addPricingTier: publicProcedure.input(z.object({ label: z.string().trim().min(2).max(100), minQuantity: z.number().int().positive(), maxQuantity: z.number().int().positive().nullable(), pricePerRecipient: z.number().int().positive().max(10_000_000), discountPercent: z.number().int().min(0).max(100).default(0) }).refine((input) => input.maxQuantity === null || input.maxQuantity >= input.minQuantity, { message: "Maximum quantity must be equal to or greater than minimum quantity." })).mutation(async ({ ctx, input }) => {
       await adminForRequest(ctx);
@@ -461,6 +521,16 @@ export const workspaceManagementRouter = router({
       if (existing[0]) await db.update(manualSmsPricing).set({ pricePerPage: input.pricePerPage, status: input.status, updatedByAccountId: admin.id }).where(eq(manualSmsPricing.id, existing[0].id));
       else await db.insert(manualSmsPricing).values({ pricePerPage: input.pricePerPage, status: input.status, updatedByAccountId: admin.id });
       return { success: true };
+    }),
+    saveTrainingGuidance: publicProcedure.input(z.object({ title: z.string().trim().min(3).max(160), description: z.string().trim().min(10).max(4_000), videoUrl: z.string().trim().max(1024), active: z.enum(["yes", "no"]) })).mutation(async ({ ctx, input }) => {
+      const admin = await adminForRequest(ctx);
+      const db = await dbOrThrow();
+      const videoUrl = normalizeTrainingVideoUrl(input.videoUrl);
+      const existing = await latestTrainingGuidance(true);
+      const values = { title: input.title, description: input.description, videoUrl, active: input.active, updatedByAccountId: admin.id };
+      if (existing) await db.update(trainingGuidance).set(values).where(eq(trainingGuidance.id, existing.id));
+      else await db.insert(trainingGuidance).values(values);
+      return { success: true, videoUrl };
     }),
     financeAudit: publicProcedure.query(async ({ ctx }) => {
       await adminForRequest(ctx);

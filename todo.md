@@ -138,3 +138,19 @@
 - [x] Make organisation/company optional throughout registration validation and account creation, using a neutral fallback when it is omitted.
 - [x] Add accessible Show password controls for password and confirmation inputs on the registration form.
 - [x] Add registration regression and browser validation for optional organisation input, password visibility, validation errors, and successful account creation; clean any controlled test account afterward.
+- [x] Add an accessible real-time registration password-strength indicator with clear, non-sensitive guidance.
+- [x] Add profile settings so users can optionally add or update their organisation name after registration.
+- [x] Exclude email verification from this release at the user’s request because no verified sending identity is configured.
+- [x] Simplify the new SMS campaign estimate wording to show only the reachable audience number or Unavailable, removing administrator-control copy.
+- [x] Remove default recipient counts, sender IDs, and message copy from new SMS campaigns, replacing them with clear user-entry guidance.
+- [x] Enforce a minimum two-day campaign schedule for standard SMS and voice campaigns, block past dates, and provide a separate urgent same-day request path.
+- [x] Add administrator-managed training video guidance with title, description, safe video link/embed support, activation controls, and a user dashboard entry point.
+- [x] Add migration, access-control, registration security, campaign-input, schedule-rule, training-video, unit, and browser regression validation; clean controlled test data afterward.
+- [x] Add an accessible real-time registration password-strength indicator with clear, non-sensitive guidance.
+- [x] Add profile settings so users can optionally add or update their organisation name after registration.
+- [x] Exclude email verification from this release at the user’s request because no verified sending identity is configured.
+- [x] Simplify the new SMS campaign estimate wording to show only the reachable audience number or Unavailable, removing administrator-control copy.
+- [x] Remove the default 7,000 recipient count and Morgan Wave sender ID from new SMS campaigns, replacing them with clear user-entry guidance.
+- [x] Add administrator-managed training video guidance with title, description, safe video link/embed support, activation controls, and a user dashboard entry point.
+- [x] Add migration, access-control, registration security, campaign-input, training-video, unit, and browser regression validation; clean controlled test data afterward.
+- [x] Confirm the final release contains no email-verification interface, token storage, or external email-delivery dependency.
