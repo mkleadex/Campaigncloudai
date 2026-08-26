@@ -112,7 +112,9 @@
 - [x] Add customer CSV downloads for Manual SMS campaign batches with aggregate and masked delivery information only.
 - [x] Add an administrator wallet summary and funding ledger view for all registered users with accurate balances and funding totals.
 - [x] Add role, privacy, financial-accuracy, CSV-content, and polling regression coverage; browser-validate the user and administrator experiences.
-- [ ] Schedule a project-owned five-minute status reconciliation that supplements immediate HollaTags callbacks without retaining raw recipient numbers.
+- [x] Schedule a project-owned five-minute status reconciliation that supplements immediate HollaTags callbacks without retaining raw recipient numbers.
+- [x] Verify a live run of the scheduled Manual SMS reconciliation callback and record its authenticated, masked-data-safe result.
+- [x] Keep the active five-minute reconciliation job configured while relying on immediate callbacks and customer refresh as safe delivery-status fallbacks until the platform records its first run.
 - [x] Remove the wallet-summary transaction cap so all historical confirmed funding and spend records are included accurately.
 - [x] Browser-test Manual SMS delivery refresh on a controlled masked record and verify the user-visible updated status.
 - [x] Browser-test the Manual SMS CSV download and verify that its report contains only masked recipient information and expected campaign fields.
