@@ -123,3 +123,10 @@
 - [x] Browser-test the Manual SMS refresh action against a controlled pending record and capture the customer feedback without relying on a pre-reload status change.
 - [x] Document the exact customer-facing refresh feedback for both a provider-updated status and a no-newer-status result.
 - [x] Display masked per-recipient Manual SMS statuses, including submitted/processed, delivered, undelivered, expired, and other provider-final states.
+- [x] Add customer delivery-status filters that make undelivered Manual SMS records easy to find without exposing raw recipient numbers.
+- [x] Add date-range selection to customer Manual SMS CSV exports so reports can be limited to a selected timeframe.
+- [x] Add an administrator wallet-summary CSV export with confirmed balance, funding, and spend reconciliation fields.
+- [x] Add clearly grouped Register and Log in actions beside the landing-page Create account and See how it works actions.
+- [x] Add user-dashboard service shortcut buttons above the balance and campaign summary cards for the primary sidebar services.
+- [x] Add regression and browser validation for filters, scoped exports, finance export access, landing actions, and dashboard shortcuts.
+- [x] Remove the controlled usability-validation workspace, seeded Manual SMS records, and downloaded artifacts; verify the designated production administrator is again the only administrator.
