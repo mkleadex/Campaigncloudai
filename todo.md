@@ -50,7 +50,7 @@
 - [x] Connect the configured Boldd checkout flow to verified payment confirmation so wallets credit only once.
 - [x] Apply confirmed direct online campaign payments to the selected unpaid campaign and transition it to pending administrator review; retain separately funded wallet balances for the customer to apply explicitly.
 - [x] Test valid, invalid, duplicate, and mismatched payment notifications before publishing the integration.
-- [ ] Configure the Boldd dashboard’s live webhook URL and use a rotated server-only live secret key for provider-side transaction verification.
+- [x] Configure the Boldd dashboard’s live webhook URL and use a rotated server-only live secret key for provider-side transaction verification.
 - [x] Prevent a campaign awaiting verified online payment from being paid a second time through the wallet, and restore it safely after a rejected provider confirmation.
 - [x] Resolve the Boldd live checkout-session response mismatch and confirm the configured account has Collections API access for provider-created references.
 - [x] Route verified checkout URLs in the active tab so asynchronous payment-session creation is not blocked by browser popup policies.
