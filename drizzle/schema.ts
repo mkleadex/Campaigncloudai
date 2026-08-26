@@ -93,6 +93,15 @@ export const manualSmsPricing = mysqlTable("manualSmsPricing", {
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
 
+/** Singleton configuration for the project-owned Manual SMS delivery reconciliation job. */
+export const manualSmsPollingSettings = mysqlTable("manualSmsPollingSettings", {
+  id: int("id").autoincrement().primaryKey(),
+  scheduleCronTaskUid: varchar("scheduleCronTaskUid", { length: 65 }).unique(),
+  enabled: mysqlEnum("enabled", ["yes", "no"]).notNull().default("yes"),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
 /** User-created recipient-upload SMS jobs. Raw recipient lists are never persisted here. */
 export const manualSmsCampaigns = mysqlTable("manualSmsCampaigns", {
   id: int("id").autoincrement().primaryKey(),
@@ -136,6 +145,7 @@ export const manualSmsDeliveryReports = mysqlTable("manualSmsDeliveryReports", {
   operator: varchar("operator", { length: 120 }),
   providerCost: varchar("providerCost", { length: 40 }),
   completedAt: timestamp("completedAt"),
+  lastPolledAt: timestamp("lastPolledAt"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
@@ -255,6 +265,7 @@ export type WorkspaceNotification = typeof workspaceNotifications.$inferSelect;
 export type DedicatedCampaignNumber = typeof dedicatedCampaignNumbers.$inferSelect;
 export type CampaignPricingTier = typeof campaignPricingTiers.$inferSelect;
 export type ManualSmsPricing = typeof manualSmsPricing.$inferSelect;
+export type ManualSmsPollingSettings = typeof manualSmsPollingSettings.$inferSelect;
 export type ManualSmsCampaign = typeof manualSmsCampaigns.$inferSelect;
 export type ManualSmsProviderBatch = typeof manualSmsProviderBatches.$inferSelect;
 export type ManualSmsDeliveryReport = typeof manualSmsDeliveryReports.$inferSelect;

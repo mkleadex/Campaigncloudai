@@ -9,7 +9,7 @@ import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
 import { bolddWebhookHandler } from "../bolddPayments";
-import { hollaTagsDeliveryHandler } from "../manualSms";
+import { hollaTagsDeliveryHandler, manualSmsDeliveryPollingHandler } from "../manualSms";
 
 function isPortAvailable(port: number): Promise<boolean> {
   return new Promise(resolve => {
@@ -40,6 +40,7 @@ async function startServer() {
   registerOAuthRoutes(app);
   app.post("/api/payments/boldd/webhook", bolddWebhookHandler);
   app.post("/api/manual-sms/dlr/:token", hollaTagsDeliveryHandler);
+  app.post("/api/scheduled/manual-sms-delivery-poll", manualSmsDeliveryPollingHandler);
   // tRPC API
   app.use(
     "/api/trpc",

@@ -107,3 +107,17 @@
 - [x] Verify the Manual SMS provider-error feedback at the user-facing data layer, confirming the returned/toasted message clearly states the failed status and provider detail.
 - [x] Record the exact customer-facing provider-failure feedback wording alongside the failed history validation.
 - [x] Include client-side unit tests in the project test runner so the Manual SMS feedback regression is executed in full-suite validation.
+- [x] Design secure HollaTags delivery-status polling that never sends new messages and retains only masked delivery information.
+- [x] Implement controlled provider-status polling for accepted Manual SMS message identifiers with safe status updates and completion rules.
+- [x] Add customer CSV downloads for Manual SMS campaign batches with aggregate and masked delivery information only.
+- [x] Add an administrator wallet summary and funding ledger view for all registered users with accurate balances and funding totals.
+- [x] Add role, privacy, financial-accuracy, CSV-content, and polling regression coverage; browser-validate the user and administrator experiences.
+- [ ] Schedule a project-owned five-minute status reconciliation that supplements immediate HollaTags callbacks without retaining raw recipient numbers.
+- [x] Remove the wallet-summary transaction cap so all historical confirmed funding and spend records are included accurately.
+- [x] Browser-test Manual SMS delivery refresh on a controlled masked record and verify the user-visible updated status.
+- [x] Browser-test the Manual SMS CSV download and verify that its report contains only masked recipient information and expected campaign fields.
+- [x] Browser-test the administrator wallet summary search and confirm the matching row and totals remain accurate after uncapped aggregation.
+- [x] Clarify customer refresh feedback when the provider returns no newer delivery status or a status-query error.
+- [x] Browser-test the Manual SMS refresh action against a controlled pending record and capture the customer feedback without relying on a pre-reload status change.
+- [x] Document the exact customer-facing refresh feedback for both a provider-updated status and a no-newer-status result.
+- [x] Display masked per-recipient Manual SMS statuses, including submitted/processed, delivered, undelivered, expired, and other provider-final states.

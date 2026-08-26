@@ -6,17 +6,20 @@
 import type { Request, Response } from "express";
 import { and, eq, sql } from "drizzle-orm";
 import { randomBytes, randomUUID } from "node:crypto";
-import { manualSmsCampaigns, manualSmsDeliveryReports, manualSmsPricing, manualSmsProviderBatches, walletTransactions, workspaceWallets } from "../drizzle/schema";
+import { manualSmsCampaigns, manualSmsDeliveryReports, manualSmsPollingSettings, manualSmsPricing, manualSmsProviderBatches, walletTransactions, workspaceWallets } from "../drizzle/schema";
 import { getDb } from "./db";
 import { ENV } from "./_core/env";
+import { sdk } from "./_core/sdk";
 
 const HOLLATAGS_SEND = "https://sms.hollatags.com/api/send";
+const HOLLATAGS_REPORT = "https://sms.hollatags.com/api/report/";
 const PROVIDER = "hollatags";
 const PROVIDER_BATCH_SIZE = 500;
 const MAX_RECIPIENTS_PER_CAMPAIGN = 5_000;
 
 type HollaRecipient = { number: string; masked: string };
 type ParsedProviderResponse = { accepted: HollaRecipient[]; messageIds: Array<{ recipientMasked: string; providerMessageId: string }>; response: string; error: string | null };
+const inProgressDeliveryStatuses = new Set(["SUBMITTED", "SUBMIT", "ACCEPTED", "ACCEPTD", "PENDING", "PROCESSING", "PROCESSED"]);
 
 function secureToken() {
   return randomBytes(32).toString("hex");
@@ -62,6 +65,17 @@ export function shouldCompleteManualSms(campaignStatus: string, acceptedCount: n
   return campaignStatus === "submitted" && acceptedCount > 0 && reportStatuses.length >= acceptedCount && reportStatuses.every((status) => status === "DELIVRD");
 }
 
+export function isManualSmsFinalDeliveryStatus(status: string) {
+  return Boolean(status) && !inProgressDeliveryStatuses.has(status.toUpperCase());
+}
+
+export function normalizeHollaTagsDeliveryStatus(response: string) {
+  const value = response.trim().toUpperCase().replace(/\s+/g, " ");
+  if (!value || value.startsWith("ERROR_") || value === "ERROR") return null;
+  const token = value.match(/^[A-Z][A-Z0-9_-]{1,39}/)?.[0] ?? null;
+  return token;
+}
+
 export function redactProviderResponse(value: string) {
   return value.replace(/\b(?:234\d{10}|0\d{10})\b/g, (number) => maskManualRecipient(/^0\d{10}$/.test(number) ? `234${number.slice(1)}` : number)).slice(0, 60_000);
 }
@@ -99,6 +113,82 @@ async function hollaTagsSend(input: { senderId: string; recipients: HollaRecipie
   const text = (await response.text()).trim();
   if (!response.ok) throw new Error(`HollaTags request failed (${response.status}).`);
   return parseHollaTagsSubmissionResponse(text, input.recipients);
+}
+
+async function hollaTagsReport(providerMessageId: string) {
+  if (!ENV.hollatagsUsername || !ENV.hollatagsPassword) throw new Error("Manual SMS provider credentials are not configured.");
+  const body = new URLSearchParams({ user: ENV.hollatagsUsername, pass: ENV.hollatagsPassword, msgid: providerMessageId });
+  const response = await fetch(HOLLATAGS_REPORT, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "text/plain" }, body });
+  const text = (await response.text()).trim();
+  if (!response.ok) throw new Error(`HollaTags status request failed (${response.status}).`);
+  return normalizeHollaTagsDeliveryStatus(text);
+}
+
+async function refreshManualSmsCampaignOutcome(campaignId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database unavailable.");
+  const campaign = (await db.select().from(manualSmsCampaigns).where(eq(manualSmsCampaigns.id, campaignId)).limit(1))[0];
+  if (!campaign || campaign.status !== "submitted") return campaign?.status ?? null;
+  const batches = await db.select().from(manualSmsProviderBatches).where(eq(manualSmsProviderBatches.manualSmsCampaignId, campaignId));
+  const acceptedCount = batches.reduce((total, batch) => total + batch.acceptedRecipientCount, 0);
+  const batchIds = batches.map((batch) => batch.id);
+  const reports = batchIds.length ? (await db.select().from(manualSmsDeliveryReports)).filter((report) => batchIds.includes(report.manualSmsProviderBatchId)) : [];
+  const statuses = reports.map((report) => report.status);
+  if (shouldCompleteManualSms(campaign.status, acceptedCount, statuses)) {
+    await db.update(manualSmsCampaigns).set({ status: "completed", statusDetail: null }).where(eq(manualSmsCampaigns.id, campaignId));
+    return "completed";
+  }
+  if (acceptedCount > 0 && statuses.length >= acceptedCount && statuses.every(isManualSmsFinalDeliveryStatus)) {
+    const undeliveredCount = statuses.filter((status) => status !== "DELIVRD").length;
+    await db.update(manualSmsCampaigns).set({ status: "partial", statusDetail: `${undeliveredCount} provider delivery report${undeliveredCount === 1 ? " was" : "s were"} not delivered.` }).where(eq(manualSmsCampaigns.id, campaignId));
+    return "partial";
+  }
+  return campaign.status;
+}
+
+/** Reconciles stored provider message IDs only; this never sends a new SMS or stores a raw recipient number. */
+export async function pollManualSmsDeliveryReports(input: { accountId?: number; campaignId?: number; limit?: number } = {}) {
+  const db = await getDb();
+  if (!db) throw new Error("Database unavailable.");
+  const reports = await db.select().from(manualSmsDeliveryReports);
+  const batches = await db.select().from(manualSmsProviderBatches);
+  const campaigns = await db.select().from(manualSmsCampaigns);
+  const candidates = reports
+    .map((report) => ({ report, batch: batches.find((batch) => batch.id === report.manualSmsProviderBatchId) }))
+    .filter((entry): entry is { report: typeof reports[number]; batch: typeof batches[number] } => Boolean(entry.batch))
+    .map((entry) => ({ ...entry, campaign: campaigns.find((campaign) => campaign.id === entry.batch.manualSmsCampaignId) }))
+    .filter((entry): entry is { report: typeof reports[number]; batch: typeof batches[number]; campaign: typeof campaigns[number] } => Boolean(entry.campaign))
+    .filter((entry) => entry.campaign.status === "submitted" || entry.campaign.status === "partial")
+    .filter((entry) => input.accountId === undefined || entry.campaign.accountId === input.accountId)
+    .filter((entry) => input.campaignId === undefined || entry.campaign.id === input.campaignId)
+    .filter((entry) => !entry.report.completedAt || !isManualSmsFinalDeliveryStatus(entry.report.status))
+    .slice(0, input.limit ?? 100);
+
+  const campaignIds = new Set<number>();
+  let checkedCount = 0;
+  let updatedCount = 0;
+  let errorCount = 0;
+  for (const entry of candidates) {
+    checkedCount += 1;
+    try {
+      const status = await hollaTagsReport(entry.report.providerMessageId);
+      const now = new Date();
+      if (!status) {
+        errorCount += 1;
+        await db.update(manualSmsDeliveryReports).set({ lastPolledAt: now }).where(eq(manualSmsDeliveryReports.id, entry.report.id));
+        continue;
+      }
+      const changed = entry.report.status !== status;
+      await db.update(manualSmsDeliveryReports).set({ status, lastPolledAt: now, completedAt: isManualSmsFinalDeliveryStatus(status) ? now : null }).where(eq(manualSmsDeliveryReports.id, entry.report.id));
+      campaignIds.add(entry.campaign.id);
+      if (changed) updatedCount += 1;
+    } catch {
+      errorCount += 1;
+    }
+  }
+  const campaignStatuses: Record<number, string | null> = {};
+  for (const campaignId of Array.from(campaignIds)) campaignStatuses[campaignId] = await refreshManualSmsCampaignOutcome(campaignId);
+  return { checkedCount, updatedCount, errorCount, campaignStatuses };
 }
 
 export async function getManualSmsPricing() {
@@ -182,16 +272,25 @@ export async function hollaTagsDeliveryHandler(req: Request, res: Response) {
     const suppliedDoneAt = req.body?.done_date ? new Date(String(req.body.done_date)) : null;
     const completedAt = suppliedDoneAt && !Number.isNaN(suppliedDoneAt.getTime()) ? suppliedDoneAt : new Date();
     await db.update(manualSmsDeliveryReports).set({ status, statusCode: req.body?.status_code ? String(req.body.status_code).slice(0, 40) : null, operator: req.body?.operator ? String(req.body.operator).slice(0, 120) : null, providerCost: req.body?.cost ? String(req.body.cost).slice(0, 40) : null, completedAt }).where(and(eq(manualSmsDeliveryReports.manualSmsProviderBatchId, batch[0].id), eq(manualSmsDeliveryReports.providerMessageId, messageId)));
-    const campaign = await db.select().from(manualSmsCampaigns).where(eq(manualSmsCampaigns.id, batch[0].manualSmsCampaignId)).limit(1);
-    if (campaign[0]?.status === "submitted") {
-      const campaignBatches = await db.select().from(manualSmsProviderBatches).where(eq(manualSmsProviderBatches.manualSmsCampaignId, campaign[0].id));
-      const acceptedCount = campaignBatches.reduce((total, item) => total + item.acceptedRecipientCount, 0);
-      const batchIds = campaignBatches.map((item) => item.id);
-      const reports = (await db.select().from(manualSmsDeliveryReports)).filter((report) => batchIds.includes(report.manualSmsProviderBatchId));
-      if (shouldCompleteManualSms(campaign[0].status, acceptedCount, reports.map((report) => report.status))) await db.update(manualSmsCampaigns).set({ status: "completed", statusDetail: null }).where(eq(manualSmsCampaigns.id, campaign[0].id));
-    }
+    await refreshManualSmsCampaignOutcome(batch[0].manualSmsCampaignId);
     return res.status(200).json({ status: "ok" });
   } catch {
     return res.status(200).json({ status: "ok" });
+  }
+}
+
+/** Project-owned, cron-authenticated fallback reconciliation for delayed or missed delivery callbacks. */
+export async function manualSmsDeliveryPollingHandler(req: Request, res: Response) {
+  try {
+    const user = await sdk.authenticateRequest(req);
+    if (!user.isCron || !user.taskUid) return res.status(403).json({ error: "cron-only" });
+    const db = await getDb();
+    if (!db) return res.status(503).json({ error: "database-unavailable" });
+    const settings = (await db.select().from(manualSmsPollingSettings).where(eq(manualSmsPollingSettings.scheduleCronTaskUid, user.taskUid)).limit(1))[0];
+    if (!settings || settings.enabled !== "yes") return res.json({ ok: true, skipped: "disabled-or-orphan" });
+    const result = await pollManualSmsDeliveryReports({ limit: 25 });
+    return res.json({ ok: true, ...result });
+  } catch (error) {
+    return res.status(500).json({ error: error instanceof Error ? error.message : "Manual SMS polling failed.", timestamp: new Date().toISOString() });
   }
 }

@@ -13,6 +13,7 @@ import AuthPage from "./pages/AuthPage";
 import AccountPage from "./pages/AccountPage";
 import AdminPage from "./pages/AdminPage";
 import AdminManualSmsPage from "./pages/AdminManualSmsPage";
+import AdminWalletSummaryPage from "./pages/AdminWalletSummaryPage";
 import CampaignWizard from "./pages/CampaignWizard";
 import CampaignsPage from "./pages/CampaignsPage";
 import Dashboard from "./pages/Dashboard";
@@ -45,6 +46,7 @@ function Router() {
       <Route path="/dashboard/security" component={AccountPage} />
       <Route path="/admin" component={AdminPage} />
       <Route path="/admin/manual-sms" component={AdminManualSmsPage} />
+      <Route path="/admin/wallets" component={AdminWalletSummaryPage} />
       <Route path="/admin/finance" component={FinanceAuditPage} />
       <Route path="/security" component={SecurityPage} />
       <Route path="/legal/:page" component={LegalPage} />

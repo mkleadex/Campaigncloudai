@@ -13,7 +13,7 @@ import { hashSessionToken, WORKSPACE_SESSION_COOKIE } from "./workspaceAuth";
 import { publicProcedure, router } from "./_core/trpc";
 import type { TrpcContext } from "./_core/context";
 import { createBolddCheckout, newBolddReference } from "./bolddPayments";
-import { getManualSmsPricing, submitManualSmsCampaign } from "./manualSms";
+import { getManualSmsPricing, pollManualSmsDeliveryReports, submitManualSmsCampaign } from "./manualSms";
 
 const campaignKind = z.enum(["SMS", "Voice"]);
 const paymentStatus = z.enum(["unpaid", "pending_online", "paid"]);
@@ -200,9 +200,34 @@ async function manualSmsSummariesFor(accountId: number, all = false) {
       acceptedCount: campaignBatches.reduce((total, batch) => total + batch.acceptedRecipientCount, 0),
       deliveredCount: campaignReports.filter((report) => report.status === "DELIVRD").length,
       reportCount: campaignReports.length,
+      ...(all ? {} : {
+        providerBatches: campaignBatches.map((batch) => ({ batchIndex: batch.batchIndex, recipientCount: batch.recipientCount, acceptedRecipientCount: batch.acceptedRecipientCount, status: batch.status, submittedAt: batch.submittedAt })),
+        deliveryReports: campaignReports.map((report) => ({ recipientMasked: report.recipientMasked, status: report.status, statusCode: report.statusCode, operator: report.operator, providerCost: report.providerCost, completedAt: report.completedAt, lastPolledAt: report.lastPolledAt })),
+      }),
       ...(all ? { account: accounts.find((account) => account.id === campaign.accountId) ?? null } : {}),
     };
   });
+}
+
+async function walletFundingSummary() {
+  const db = await dbOrThrow();
+  const [accounts, wallets, transactions] = await Promise.all([
+    db.select({ id: workspaceAccounts.id, fullName: workspaceAccounts.fullName, organization: workspaceAccounts.organization, email: workspaceAccounts.email, phone: workspaceAccounts.phone, accessStatus: workspaceAccounts.accessStatus, createdAt: workspaceAccounts.createdAt }).from(workspaceAccounts).orderBy(desc(workspaceAccounts.createdAt)),
+    db.select().from(workspaceWallets),
+    db.select().from(walletTransactions).where(eq(walletTransactions.status, "confirmed")).orderBy(desc(walletTransactions.createdAt)),
+  ]);
+  const isFunding = (transaction: typeof transactions[number]) => transaction.amount > 0 && ["online_payment", "coupon_credit", "admin_adjustment"].includes(transaction.type);
+  const users = accounts.map((account) => {
+    const accountTransactions = transactions.filter((transaction) => transaction.accountId === account.id);
+    const funding = accountTransactions.filter(isFunding);
+    const byType = (type: "online_payment" | "coupon_credit" | "admin_adjustment") => funding.filter((transaction) => transaction.type === type).reduce((total, transaction) => total + transaction.amount, 0);
+    const totalFunding = funding.reduce((total, transaction) => total + transaction.amount, 0);
+    const totalSpend = accountTransactions.filter((transaction) => transaction.amount < 0).reduce((total, transaction) => total + Math.abs(transaction.amount), 0);
+    const lastFunding = funding[0] ?? null;
+    return { account, balance: wallets.find((wallet) => wallet.accountId === account.id)?.balance ?? 0, totalFunding, onlineFunding: byType("online_payment"), couponFunding: byType("coupon_credit"), administratorFunding: byType("admin_adjustment"), totalSpend, fundingCount: funding.length, lastFunding: lastFunding ? { amount: lastFunding.amount, type: lastFunding.type, createdAt: lastFunding.createdAt } : null };
+  });
+  const recentFundings = transactions.filter(isFunding).slice(0, 100).map((transaction) => ({ id: transaction.id, account: accounts.find((account) => account.id === transaction.accountId) ?? null, amount: transaction.amount, type: transaction.type, note: transaction.note, provider: transaction.provider, reference: transaction.reference, createdAt: transaction.createdAt }));
+  return { totals: { registeredUsers: users.length, walletBalance: users.reduce((total, user) => total + user.balance, 0), totalFunding: users.reduce((total, user) => total + user.totalFunding, 0), onlineFunding: users.reduce((total, user) => total + user.onlineFunding, 0), couponFunding: users.reduce((total, user) => total + user.couponFunding, 0), administratorFunding: users.reduce((total, user) => total + user.administratorFunding, 0) }, users, recentFundings };
 }
 
 export const workspaceManagementRouter = router({
@@ -311,6 +336,14 @@ export const workspaceManagementRouter = router({
       throw new TRPCError({ code: "BAD_REQUEST", message: error instanceof Error ? error.message : "Manual SMS could not be submitted." });
     }
   }),
+  refreshManualSmsDelivery: publicProcedure.input(z.object({ campaignId: z.number().int().positive().optional() })).mutation(async ({ ctx, input }) => {
+    const account = await accountForRequest(ctx);
+    try {
+      return await pollManualSmsDeliveryReports({ accountId: account.id, campaignId: input.campaignId, limit: 25 });
+    } catch (error) {
+      throw new TRPCError({ code: "BAD_GATEWAY", message: error instanceof Error ? error.message : "Manual SMS delivery status could not be refreshed." });
+    }
+  }),
   notifications: publicProcedure.query(async ({ ctx }) => {
     const account = await accountForRequest(ctx);
     const db = await dbOrThrow();
@@ -393,6 +426,10 @@ export const workspaceManagementRouter = router({
         db.select({ id: workspaceAccounts.id, fullName: workspaceAccounts.fullName, email: workspaceAccounts.email, phone: workspaceAccounts.phone }).from(workspaceAccounts),
       ]);
       return { transactions: transactions.map((transaction) => ({ ...transaction, account: accounts.find((account) => account.id === transaction.accountId) ?? null })), events };
+    }),
+    walletSummary: publicProcedure.query(async ({ ctx }) => {
+      await adminForRequest(ctx);
+      return walletFundingSummary();
     }),
     adjustWallet: publicProcedure.input(z.object({ identifier: z.string().trim().min(5).max(320), amount: z.number().int().min(-50_000_000).max(50_000_000).refine((amount) => amount !== 0), note: z.string().trim().min(3).max(200) })).mutation(async ({ ctx, input }) => {
       const admin = await adminForRequest(ctx);

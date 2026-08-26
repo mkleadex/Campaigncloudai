@@ -2,7 +2,7 @@ import { eq, inArray } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 import { manualSmsCampaigns, manualSmsDeliveryReports, manualSmsPricing, manualSmsProviderBatches, walletTransactions, workspaceAccounts, workspaceSessions, workspaceWallets } from "../drizzle/schema";
 import { getDb } from "./db";
-import { getManualSmsPricing, hollaTagsDeliveryHandler, manualSmsPageCount, maskManualRecipient, normalizeManualRecipients, parseHollaTagsSubmissionResponse, redactProviderResponse, shouldCompleteManualSms, submitManualSmsCampaign, validateManualSenderId } from "./manualSms";
+import { getManualSmsPricing, hollaTagsDeliveryHandler, isManualSmsFinalDeliveryStatus, manualSmsPageCount, maskManualRecipient, normalizeHollaTagsDeliveryStatus, normalizeManualRecipients, parseHollaTagsSubmissionResponse, pollManualSmsDeliveryReports, redactProviderResponse, shouldCompleteManualSms, submitManualSmsCampaign, validateManualSenderId } from "./manualSms";
 import { appRouter } from "./routers";
 import type { TrpcContext } from "./_core/context";
 import { hashSessionToken, WORKSPACE_SESSION_COOKIE } from "./workspaceAuth";
@@ -60,6 +60,14 @@ describe("Manual SMS input safeguards", () => {
     expect(manualSmsPageCount("a".repeat(160))).toBe(1);
     expect(manualSmsPageCount("a".repeat(161))).toBe(2);
     expect(manualSmsPageCount("   ")).toBe(1);
+  });
+
+  it("normalizes supported HollaTags delivery states without treating business errors as a status", () => {
+    expect(normalizeHollaTagsDeliveryStatus("DELIVRD")).toBe("DELIVRD");
+    expect(normalizeHollaTagsDeliveryStatus("undeliv\n")).toBe("UNDELIV");
+    expect(normalizeHollaTagsDeliveryStatus("error_credit")).toBeNull();
+    expect(isManualSmsFinalDeliveryStatus("DELIVRD")).toBe(true);
+    expect(isManualSmsFinalDeliveryStatus("SUBMITTED")).toBe(false);
   });
 });
 
@@ -169,6 +177,46 @@ describe.runIf(Boolean(process.env.DATABASE_URL))("Manual SMS provider failure s
       expect(res.status).toHaveBeenCalledWith(200);
       expect(res.json).toHaveBeenCalledWith({ status: "ok" });
     } finally {
+      const campaigns = await db.select().from(manualSmsCampaigns).where(eq(manualSmsCampaigns.accountId, accountId));
+      const campaignIds = campaigns.map((campaign) => campaign.id);
+      if (campaignIds.length) {
+        const batches = await db.select().from(manualSmsProviderBatches).where(inArray(manualSmsProviderBatches.manualSmsCampaignId, campaignIds));
+        const batchIds = batches.map((batch) => batch.id);
+        if (batchIds.length) await db.delete(manualSmsDeliveryReports).where(inArray(manualSmsDeliveryReports.manualSmsProviderBatchId, batchIds));
+        await db.delete(manualSmsProviderBatches).where(inArray(manualSmsProviderBatches.manualSmsCampaignId, campaignIds));
+        await db.delete(manualSmsCampaigns).where(inArray(manualSmsCampaigns.id, campaignIds));
+      }
+      await db.delete(workspaceAccounts).where(eq(workspaceAccounts.id, accountId));
+    }
+  }, 15_000);
+
+  it("reconciles a pending provider message through the report API and completes the campaign without retaining a raw recipient", async () => {
+    const db = await getDb();
+    if (!db) throw new Error("Test database is unavailable.");
+    const pricing = await getManualSmsPricing();
+    if (!pricing) throw new Error("A Manual SMS price is required for this regression test.");
+    const nonce = `${Date.now()}${Math.floor(Math.random() * 10_000)}`;
+    const accountResult = await db.insert(workspaceAccounts).values({ fullName: "Manual SMS Poll QA", organization: "CampaignCloud QA", email: `manual.sms.poll.${nonce}@example.com`, phone: `082${nonce.slice(-8)}`, passwordHash: "test-only" });
+    const accountId = Number(accountResult[0].insertId);
+
+    try {
+      const campaignResult = await db.insert(manualSmsCampaigns).values({ accountId, senderId: "QATest", message: "Controlled poll validation", recipientCount: 1, messagePages: 1, pricePerPage: pricing.pricePerPage, amount: pricing.pricePerPage, consentConfirmed: "yes", status: "submitted" });
+      const campaignId = Number(campaignResult[0].insertId);
+      const batchResult = await db.insert(manualSmsProviderBatches).values({ manualSmsCampaignId: campaignId, batchIndex: 0, recipientCount: 1, acceptedRecipientCount: 1, messageUuid: `qa-poll-uuid-${nonce}`, callbackToken: `qa-poll-token-${nonce}`, status: "accepted", providerResponse: "sent" });
+      const batchId = Number(batchResult[0].insertId);
+      await db.insert(manualSmsDeliveryReports).values({ manualSmsProviderBatchId: batchId, providerMessageId: `qa-poll-message-${nonce}`, recipientMasked: "23480••••678", status: "SUBMITTED" });
+      vi.stubGlobal("fetch", vi.fn(async () => new Response("DELIVRD", { status: 200, headers: { "Content-Type": "text/plain" } })));
+
+      const result = await pollManualSmsDeliveryReports({ accountId, campaignId });
+      const campaign = (await db.select().from(manualSmsCampaigns).where(eq(manualSmsCampaigns.id, campaignId)).limit(1))[0];
+      const report = (await db.select().from(manualSmsDeliveryReports).where(eq(manualSmsDeliveryReports.manualSmsProviderBatchId, batchId)).limit(1))[0];
+      expect(result).toMatchObject({ checkedCount: 1, updatedCount: 1, errorCount: 0, campaignStatuses: { [campaignId]: "completed" } });
+      expect(campaign).toMatchObject({ status: "completed" });
+      expect(report).toMatchObject({ status: "DELIVRD", recipientMasked: "23480••••678" });
+      expect(report?.lastPolledAt).toBeInstanceOf(Date);
+      expect(JSON.stringify(report)).not.toContain("2348012345678");
+    } finally {
+      vi.unstubAllGlobals();
       const campaigns = await db.select().from(manualSmsCampaigns).where(eq(manualSmsCampaigns.accountId, accountId));
       const campaignIds = campaigns.map((campaign) => campaign.id);
       if (campaignIds.length) {
