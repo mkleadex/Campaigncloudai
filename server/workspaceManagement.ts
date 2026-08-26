@@ -6,13 +6,14 @@ import { TRPCError } from "@trpc/server";
 import { and, desc, eq, or, sql } from "drizzle-orm";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
-import { campaignLgas, campaignPricingTiers, campaignStates, dedicatedCampaignNumbers, paymentSettings, paymentWebhookEvents, walletCoupons, walletTransactions, workspaceAccounts, workspaceCampaigns, workspaceNotifications, workspaceSessions, workspaceWallets } from "../drizzle/schema";
+import { campaignLgas, campaignPricingTiers, campaignStates, dedicatedCampaignNumbers, manualSmsCampaigns, manualSmsDeliveryReports, manualSmsPricing, manualSmsProviderBatches, paymentSettings, paymentWebhookEvents, walletCoupons, walletTransactions, workspaceAccounts, workspaceCampaigns, workspaceNotifications, workspaceSessions, workspaceWallets } from "../drizzle/schema";
 import { getDb, getWorkspaceAccountForSession } from "./db";
 import { storagePut } from "./storage";
 import { hashSessionToken, WORKSPACE_SESSION_COOKIE } from "./workspaceAuth";
 import { publicProcedure, router } from "./_core/trpc";
 import type { TrpcContext } from "./_core/context";
 import { createBolddCheckout, newBolddReference } from "./bolddPayments";
+import { getManualSmsPricing, submitManualSmsCampaign } from "./manualSms";
 
 const campaignKind = z.enum(["SMS", "Voice"]);
 const paymentStatus = z.enum(["unpaid", "pending_online", "paid"]);
@@ -173,6 +174,37 @@ async function campaignsFor(accountId: number, all = false) {
   }));
 }
 
+async function manualSmsSummariesFor(accountId: number, all = false) {
+  const db = await dbOrThrow();
+  const rows = all ? await db.select().from(manualSmsCampaigns).orderBy(desc(manualSmsCampaigns.createdAt)).limit(200) : await db.select().from(manualSmsCampaigns).where(eq(manualSmsCampaigns.accountId, accountId)).orderBy(desc(manualSmsCampaigns.createdAt)).limit(100);
+  const [batches, reports, accounts] = await Promise.all([
+    db.select().from(manualSmsProviderBatches),
+    db.select().from(manualSmsDeliveryReports),
+    all ? db.select({ id: workspaceAccounts.id, fullName: workspaceAccounts.fullName, email: workspaceAccounts.email }).from(workspaceAccounts) : Promise.resolve([]),
+  ]);
+  return rows.map((campaign) => {
+    const campaignBatches = batches.filter((batch) => batch.manualSmsCampaignId === campaign.id);
+    const batchIds = campaignBatches.map((batch) => batch.id);
+    const campaignReports = reports.filter((report) => batchIds.includes(report.manualSmsProviderBatchId));
+    return {
+      id: campaign.id,
+      senderId: campaign.senderId,
+      ...(all ? {} : { message: campaign.message }),
+      recipientCount: campaign.recipientCount,
+      messagePages: campaign.messagePages,
+      pricePerPage: campaign.pricePerPage,
+      amount: campaign.amount,
+      status: campaign.status,
+      statusDetail: campaign.statusDetail,
+      createdAt: campaign.createdAt,
+      acceptedCount: campaignBatches.reduce((total, batch) => total + batch.acceptedRecipientCount, 0),
+      deliveredCount: campaignReports.filter((report) => report.status === "DELIVRD").length,
+      reportCount: campaignReports.length,
+      ...(all ? { account: accounts.find((account) => account.id === campaign.accountId) ?? null } : {}),
+    };
+  });
+}
+
 export const workspaceManagementRouter = router({
   bootstrap: publicProcedure.mutation(async ({ ctx }) => {
     await accountForRequest(ctx);
@@ -185,7 +217,7 @@ export const workspaceManagementRouter = router({
     await bootstrapGeography();
     await bootstrapPricing();
     const wallet = await ensureWallet(account.id);
-    const [geography, campaigns, transactions, link, notifications, dedicatedNumbers, pricingTiers] = await Promise.all([
+    const [geography, campaigns, transactions, link, notifications, dedicatedNumbers, pricingTiers, manualSmsPricingRow, manualSmsCampaigns] = await Promise.all([
       geographyRows(),
       campaignsFor(account.id),
       (await dbOrThrow()).select().from(walletTransactions).where(eq(walletTransactions.accountId, account.id)).orderBy(desc(walletTransactions.createdAt)).limit(25),
@@ -193,8 +225,10 @@ export const workspaceManagementRouter = router({
       (await dbOrThrow()).select().from(workspaceNotifications).where(eq(workspaceNotifications.recipientAccountId, account.id)).orderBy(desc(workspaceNotifications.createdAt)).limit(50),
       (await dbOrThrow()).select().from(dedicatedCampaignNumbers).where(and(eq(dedicatedCampaignNumbers.assignedAccountId, account.id), eq(dedicatedCampaignNumbers.status, "assigned"))).orderBy(desc(dedicatedCampaignNumbers.createdAt)),
       pricingRows(true),
+      getManualSmsPricing(),
+      manualSmsSummariesFor(account.id),
     ]);
-    return { geography, campaigns, transactions, paymentLink: link, wallet, notifications, dedicatedNumbers, pricingTiers, profile: { fullName: account.fullName, organization: account.organization, email: account.email, phone: account.phone, role: account.role, accessStatus: account.accessStatus } };
+    return { geography, campaigns, transactions, paymentLink: link, wallet, notifications, dedicatedNumbers, pricingTiers, manualSmsPricing: manualSmsPricingRow, manualSmsCampaigns, profile: { fullName: account.fullName, organization: account.organization, email: account.email, phone: account.phone, role: account.role, accessStatus: account.accessStatus } };
   }),
   createCampaign: publicProcedure.input(z.object({ type: campaignKind, stateId: z.number().int().positive(), lgaId: z.number().int().positive(), requestedQuantity: z.number().int().positive(), senderId: z.string().trim().max(32).optional(), message: z.string().trim().max(1600).optional(), dedicatedNumber: z.boolean().optional(), requestDedicatedNumber: z.boolean().optional(), dedicatedNumberId: z.number().int().positive().optional(), scheduledFor: z.string().datetime().optional(), audioKey: z.string().max(512).optional(), audioUrl: z.union([z.string().url().max(1024), storedAudioUrl.max(1024)]).optional(), audioDurationSeconds: z.number().int().min(1).max(30).optional() })).mutation(async ({ ctx, input }) => {
     const account = await accountForRequest(ctx);
@@ -269,6 +303,14 @@ export const workspaceManagementRouter = router({
     await db.insert(walletTransactions).values({ accountId: account.id, amount: coupon[0].amount, type: "coupon_credit", status: "confirmed", reference: `CPN-${coupon[0].code}`, note: "Coupon wallet funding" });
     return { amount: coupon[0].amount };
   }),
+  submitManualSms: publicProcedure.input(z.object({ recipients: z.string().min(8).max(200_000), senderId: z.string().trim().min(1).max(32), message: z.string().trim().min(1).max(905), consentConfirmed: z.literal(true) })).mutation(async ({ ctx, input }) => {
+    const account = await accountForRequest(ctx);
+    try {
+      return await submitManualSmsCampaign({ accountId: account.id, recipientsInput: input.recipients, senderId: input.senderId, message: input.message, origin: requestOrigin(ctx) });
+    } catch (error) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: error instanceof Error ? error.message : "Manual SMS could not be submitted." });
+    }
+  }),
   notifications: publicProcedure.query(async ({ ctx }) => {
     const account = await accountForRequest(ctx);
     const db = await dbOrThrow();
@@ -292,7 +334,7 @@ export const workspaceManagementRouter = router({
       await bootstrapGeography();
       await bootstrapPricing();
       const db = await dbOrThrow();
-      const [users, geography, campaigns, coupons, setting, numbers, pricingTiers] = await Promise.all([
+      const [users, geography, campaigns, coupons, setting, numbers, pricingTiers, manualSmsPricingRow, manualSmsCampaigns] = await Promise.all([
         db.select({ id: workspaceAccounts.id, fullName: workspaceAccounts.fullName, organization: workspaceAccounts.organization, email: workspaceAccounts.email, phone: workspaceAccounts.phone, role: workspaceAccounts.role, accessStatus: workspaceAccounts.accessStatus, blockedReason: workspaceAccounts.blockedReason, createdAt: workspaceAccounts.createdAt, lastSignedIn: workspaceAccounts.lastSignedIn }).from(workspaceAccounts).orderBy(desc(workspaceAccounts.createdAt)),
         geographyRows(),
         campaignsFor(0, true),
@@ -300,8 +342,10 @@ export const workspaceManagementRouter = router({
         db.select().from(paymentSettings).orderBy(desc(paymentSettings.updatedAt)).limit(1),
         db.select().from(dedicatedCampaignNumbers).orderBy(desc(dedicatedCampaignNumbers.createdAt)),
         pricingRows(),
+        getManualSmsPricing(),
+        manualSmsSummariesFor(0, true),
       ]);
-      return { users, geography, campaigns, coupons, dedicatedNumbers: numbers, pricingTiers, paymentLink: setting[0]?.paymentLink ?? "" };
+      return { users, geography, campaigns, coupons, dedicatedNumbers: numbers, pricingTiers, manualSmsPricing: manualSmsPricingRow, manualSmsCampaigns, paymentLink: setting[0]?.paymentLink ?? "" };
     }),
     addPricingTier: publicProcedure.input(z.object({ label: z.string().trim().min(2).max(100), minQuantity: z.number().int().positive(), maxQuantity: z.number().int().positive().nullable(), pricePerRecipient: z.number().int().positive().max(10_000_000), discountPercent: z.number().int().min(0).max(100).default(0) }).refine((input) => input.maxQuantity === null || input.maxQuantity >= input.minQuantity, { message: "Maximum quantity must be equal to or greater than minimum quantity." })).mutation(async ({ ctx, input }) => {
       await adminForRequest(ctx);
@@ -330,6 +374,14 @@ export const workspaceManagementRouter = router({
       if (!tier[0]) throw new TRPCError({ code: "NOT_FOUND", message: "Pricing tier not found." });
       if (wouldRemoveLastActivePricingTier(tier[0].status, (await pricingRows(true)).length)) throw new TRPCError({ code: "BAD_REQUEST", message: "Keep at least one active pricing tier available for campaign estimates." });
       await db.delete(campaignPricingTiers).where(eq(campaignPricingTiers.id, input.tierId));
+      return { success: true };
+    }),
+    setManualSmsPricing: publicProcedure.input(z.object({ pricePerPage: z.number().int().min(0).max(10_000_000), status: z.enum(["active", "inactive"]) }).refine((input) => input.status === "inactive" || input.pricePerPage > 0, { message: "Set a positive Manual SMS page price before activating the service." })).mutation(async ({ ctx, input }) => {
+      const admin = await adminForRequest(ctx);
+      const db = await dbOrThrow();
+      const existing = await db.select().from(manualSmsPricing).orderBy(desc(manualSmsPricing.updatedAt)).limit(1);
+      if (existing[0]) await db.update(manualSmsPricing).set({ pricePerPage: input.pricePerPage, status: input.status, updatedByAccountId: admin.id }).where(eq(manualSmsPricing.id, existing[0].id));
+      else await db.insert(manualSmsPricing).values({ pricePerPage: input.pricePerPage, status: input.status, updatedByAccountId: admin.id });
       return { success: true };
     }),
     financeAudit: publicProcedure.query(async ({ ctx }) => {

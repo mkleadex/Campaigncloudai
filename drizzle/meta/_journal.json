@@ -36,6 +36,20 @@
       "when": 1787705321701,
       "tag": "0004_mature_veda",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "5",
+      "when": 1787734207207,
+      "tag": "0005_useful_doctor_doom",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "5",
+      "when": 1787735635794,
+      "tag": "0006_parallel_secret_warriors",
+      "breakpoints": true
     }
   ]
 }

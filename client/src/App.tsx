@@ -12,12 +12,14 @@ import { ThemeProvider } from "./contexts/ThemeContext";
 import AuthPage from "./pages/AuthPage";
 import AccountPage from "./pages/AccountPage";
 import AdminPage from "./pages/AdminPage";
+import AdminManualSmsPage from "./pages/AdminManualSmsPage";
 import CampaignWizard from "./pages/CampaignWizard";
 import CampaignsPage from "./pages/CampaignsPage";
 import Dashboard from "./pages/Dashboard";
 import FinanceAuditPage from "./pages/FinanceAuditPage";
 import Home from "./pages/Home";
 import LegalPage from "./pages/LegalPage";
+import ManualSmsPage from "./pages/ManualSmsPage";
 import NotFound from "./pages/NotFound";
 import NotificationsPage from "./pages/NotificationsPage";
 import SecurityPage from "./pages/SecurityPage";
@@ -33,6 +35,7 @@ function Router() {
       <Route path="/reset-password" component={AuthPage} />
       <Route path="/dashboard" component={Dashboard} />
       <Route path="/dashboard/new-sms" component={CampaignWizard} />
+      <Route path="/dashboard/manual-sms" component={ManualSmsPage} />
       <Route path="/dashboard/new-voice" component={CampaignWizard} />
       <Route path="/dashboard/campaigns" component={CampaignsPage} />
       <Route path="/dashboard/wallet" component={WalletPage} />
@@ -41,6 +44,7 @@ function Router() {
       <Route path="/dashboard/profile" component={AccountPage} />
       <Route path="/dashboard/security" component={AccountPage} />
       <Route path="/admin" component={AdminPage} />
+      <Route path="/admin/manual-sms" component={AdminManualSmsPage} />
       <Route path="/admin/finance" component={FinanceAuditPage} />
       <Route path="/security" component={SecurityPage} />
       <Route path="/legal/:page" component={LegalPage} />

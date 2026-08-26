@@ -88,3 +88,22 @@
 - [x] Preserve Boldd’s verified provider reference when a webhook is correlated by a separate customer tracking reference so duplicate delivery remains idempotent.
 - [x] Add regression tests for the observed webhook payload/reference shape, unsupported-event safety, and duplicate verified callback idempotency.
 - [x] Validate the repaired webhook flow against controlled records, review the finance audit, and publish the fix without altering unrelated production payments.
+- [x] Review the HollaTags documentation and identify the secure authentication, bulk-send, pricing, sender-ID, delivery-status, and webhook requirements for Manual SMS.
+- [x] Design a separate Manual SMS Campaign workflow with explicit recipient-entry privacy, consent guidance, wallet costing, status tracking, and administrator audit boundaries.
+- [x] Support user-entered sender IDs with provider-compatible format validation and make Manual SMS per-recipient pricing or markup administrator-controlled.
+- [x] Add secure HollaTags credentials and server-only API integration without changing automated aggregate campaign behavior.
+- [x] Build and validate the Manual SMS user and administrator experiences, including provider-response and failure handling.
+- [x] Update a Manual SMS campaign to completed when all accepted provider message IDs report delivered, while retaining partial and failure outcomes safely.
+- [x] Ensure retained HollaTags provider responses cannot contain raw recipient telephone numbers before Manual SMS release.
+- [x] Remove the remaining temporary operations validation administrator and verify the designated production administrator is the only administrator account.
+- [x] Browser-test Manual SMS end to end with a controlled funded user: activate a temporary price, submit a consented controlled campaign, verify wallet debit, campaign history, masked audit data, and no raw recipient persistence.
+- [x] Exercise a safe Manual SMS provider failure response and verify wallet refund, user status detail, and administrator aggregate audit treatment.
+- [x] Validate the Manual SMS delivery-report lifecycle with a controlled callback, confirming submitted or partial to completed behavior without exposing raw recipient numbers.
+- [x] Change Manual SMS pricing and wallet calculations from a flat recipient rate to an administrator-controlled ₦20 per 160-character page per recipient, with transparent page-count estimates.
+- [x] Activate the approved test pricing and send exactly one authorised immediate HollaTags test SMS to the supplied recipient, then verify its wallet debit, provider response, and private audit trail.
+- [x] Verify a controlled failed Manual SMS campaign through the administrator activity view or summary, confirming aggregate-only data, failed status, and no raw recipients.
+- [x] Verify the user-facing failed Manual SMS history outcome and feedback after a safe provider-error response.
+- [x] Remove the Manual SMS message key entirely from administrator aggregate summaries, rather than returning it with an undefined value.
+- [x] Verify the Manual SMS provider-error feedback at the user-facing data layer, confirming the returned/toasted message clearly states the failed status and provider detail.
+- [x] Record the exact customer-facing provider-failure feedback wording alongside the failed history validation.
+- [x] Include client-side unit tests in the project test runner so the Manual SMS feedback regression is executed in full-suite validation.

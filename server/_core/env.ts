@@ -8,4 +8,6 @@ export const ENV = {
   forgeApiUrl: process.env.BUILT_IN_FORGE_API_URL ?? "",
   forgeApiKey: process.env.BUILT_IN_FORGE_API_KEY ?? "",
   bolddSecretKey: process.env.BOLDD_SECRET_KEY ?? "",
+  hollatagsUsername: process.env.HOLLATAGS_USERNAME ?? "",
+  hollatagsPassword: process.env.HOLLATAGS_PASSWORD ?? "",
 };

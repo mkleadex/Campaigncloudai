@@ -83,6 +83,63 @@ export const campaignPricingTiers = mysqlTable("campaignPricingTiers", {
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
 
+/** Singleton administrator-controlled price for user-supplied-recipient Manual SMS. */
+export const manualSmsPricing = mysqlTable("manualSmsPricing", {
+  id: int("id").autoincrement().primaryKey(),
+  pricePerPage: int("pricePerPage").notNull(),
+  status: mysqlEnum("status", ["active", "inactive"]).notNull().default("inactive"),
+  updatedByAccountId: int("updatedByAccountId"),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+/** User-created recipient-upload SMS jobs. Raw recipient lists are never persisted here. */
+export const manualSmsCampaigns = mysqlTable("manualSmsCampaigns", {
+  id: int("id").autoincrement().primaryKey(),
+  accountId: int("accountId").notNull(),
+  senderId: varchar("senderId", { length: 32 }).notNull(),
+  message: text("message").notNull(),
+  recipientCount: int("recipientCount").notNull(),
+  messagePages: int("messagePages").notNull(),
+  pricePerPage: int("pricePerPage").notNull(),
+  amount: int("amount").notNull(),
+  consentConfirmed: mysqlEnum("consentConfirmed", ["yes", "no"]).notNull().default("no"),
+  status: mysqlEnum("status", ["processing", "submitted", "partial", "failed", "completed"]).notNull().default("processing"),
+  statusDetail: varchar("statusDetail", { length: 280 }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+/** One HollaTags call for up to 500 recipients; recipient phone lists are intentionally not retained. */
+export const manualSmsProviderBatches = mysqlTable("manualSmsProviderBatches", {
+  id: int("id").autoincrement().primaryKey(),
+  manualSmsCampaignId: int("manualSmsCampaignId").notNull(),
+  batchIndex: int("batchIndex").notNull(),
+  recipientCount: int("recipientCount").notNull(),
+  acceptedRecipientCount: int("acceptedRecipientCount").notNull().default(0),
+  messageUuid: varchar("messageUuid", { length: 64 }).notNull().unique(),
+  callbackToken: varchar("callbackToken", { length: 96 }).notNull().unique(),
+  status: mysqlEnum("status", ["pending", "accepted", "failed"]).notNull().default("pending"),
+  providerResponse: text("providerResponse"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  submittedAt: timestamp("submittedAt"),
+});
+
+/** Delivery reports retain only masked recipient identifiers, never recipient-level numbers. */
+export const manualSmsDeliveryReports = mysqlTable("manualSmsDeliveryReports", {
+  id: int("id").autoincrement().primaryKey(),
+  manualSmsProviderBatchId: int("manualSmsProviderBatchId").notNull(),
+  providerMessageId: varchar("providerMessageId", { length: 128 }).notNull().unique(),
+  recipientMasked: varchar("recipientMasked", { length: 24 }).notNull(),
+  status: varchar("status", { length: 40 }).notNull().default("SUBMITTED"),
+  statusCode: varchar("statusCode", { length: 40 }),
+  operator: varchar("operator", { length: 120 }),
+  providerCost: varchar("providerCost", { length: 40 }),
+  completedAt: timestamp("completedAt"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
 /** Opaque, hashed browser sessions for password-based workspace accounts. */
 export const workspaceSessions = mysqlTable("workspaceSessions", {
   id: int("id").autoincrement().primaryKey(),
@@ -119,8 +176,9 @@ export const walletTransactions = mysqlTable("walletTransactions", {
   id: int("id").autoincrement().primaryKey(),
   accountId: int("accountId").notNull(),
   campaignId: int("campaignId"),
+  manualSmsCampaignId: int("manualSmsCampaignId"),
   amount: int("amount").notNull(),
-  type: mysqlEnum("type", ["online_payment", "coupon_credit", "campaign_debit", "admin_adjustment"]).notNull(),
+  type: mysqlEnum("type", ["online_payment", "coupon_credit", "campaign_debit", "manual_sms_debit", "manual_sms_refund", "admin_adjustment"]).notNull(),
   status: mysqlEnum("status", ["pending", "confirmed", "void"]).notNull().default("pending"),
   reference: varchar("reference", { length: 128 }).notNull().unique(),
   provider: varchar("provider", { length: 40 }),
@@ -196,6 +254,10 @@ export type WorkspaceWallet = typeof workspaceWallets.$inferSelect;
 export type WorkspaceNotification = typeof workspaceNotifications.$inferSelect;
 export type DedicatedCampaignNumber = typeof dedicatedCampaignNumbers.$inferSelect;
 export type CampaignPricingTier = typeof campaignPricingTiers.$inferSelect;
+export type ManualSmsPricing = typeof manualSmsPricing.$inferSelect;
+export type ManualSmsCampaign = typeof manualSmsCampaigns.$inferSelect;
+export type ManualSmsProviderBatch = typeof manualSmsProviderBatches.$inferSelect;
+export type ManualSmsDeliveryReport = typeof manualSmsDeliveryReports.$inferSelect;
 export type WalletTransaction = typeof walletTransactions.$inferSelect;
 export type PaymentWebhookEvent = typeof paymentWebhookEvents.$inferSelect;
 export type WalletCoupon = typeof walletCoupons.$inferSelect;

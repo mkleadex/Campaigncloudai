@@ -1,0 +1,25 @@
+# Manual SMS Validation Notes
+
+## 26 August 2026
+
+The Manual SMS Campaign page was rendered in a controlled standard-user workspace. It exposes a separate direct-recipient workflow, user-entered sender ID, international-number guidance, consent attestation, wallet estimate, provider-delivery caveat, and an empty history state. With no administrator price active, the page correctly showed **Awaiting administrator pricing** and disabled sending.
+
+The dedicated administrator Manual SMS Controls page was rendered in a short-lived administrator test workspace. Saving a temporary **₦4** per-recipient rate with status **inactive** succeeded and displayed the pause confirmation. The setting was then removed, so Manual SMS remains inactive until the designated production administrator sets the business price and activates the service.
+
+No SMS was submitted, no raw recipient list was retained, and no provider send request was made. The controlled workspace and its records were removed. A separate leftover temporary operations administrator was also removed; only the designated production administrator remains.
+
+The Manual SMS regression suite additionally validates provider response parsing, provider business-error handling, raw-number redaction from retained provider responses, and the condition that marks a fully submitted campaign as completed only after every accepted message reports `DELIVRD`.
+
+## Approved live provider acceptance — 26 August 2026
+
+The user authorised one immediate, one-recipient HollaTags submission. A controlled workspace was funded with **₦20**, the administrator control was set to **active at ₦20 per 160-character page**, and the customer form showed one recipient, **one page**, and a **₦20** estimate before submission.
+
+HollaTags accepted the request. The resulting campaign is **submitted** with one accepted recipient, one page, a ₦20 retained charge, and a zero post-send test-wallet balance. The provider returned a message identifier, so the application retained one masked delivery-report row. Database checks confirmed the stored provider response contains neither the approved destination nor its distinguishing suffix; the delivery row contains only a masked identifier. The separate aggregate automated-campaign workflow was not changed.
+
+At the time of validation, the stored provider report status was `SUBMITTED`, not `DELIVRD`; the provider report lookup returned no newer result. The live SMS is therefore recorded as **accepted for submission**, not claimed as delivered. The callback transition is also covered by a database-backed controlled `DELIVRD` regression, which proves that an accepted campaign becomes `completed` only after every accepted provider message is reported delivered, while retaining the masked recipient only.
+
+The Manual SMS regression suite now includes a database-backed, fetch-stubbed `error_credit` case. It verifies that the full page-priced reservation is refunded, the user-facing campaign status is `failed` with the provider detail, the batch audit remains safe, and no raw recipient or delivery-report row is retained. The suite passed with **9 tests**.
+
+The failure regression runs through the authenticated customer submission procedure and then checks both page data contracts. The customer overview receives the failed history entry, safe provider detail, and its own message. The administrator dashboard receives the failed aggregate row with counts, price, and status detail only; it has no recipient number and no `message` key. The controlled live-test account, its session, wallet, transaction, campaign, provider batch, and masked delivery report were then removed. The production Manual SMS setting remains **active at ₦20 per 160-character page**, attributed to the designated administrator, who remains the only administrator account.
+
+The customer-feedback formatter is now separately unit-tested and used by the Manual SMS page’s submission path before its toast is shown. For a provider credit failure, the customer sees: `Manual SMS processed with status: failed. error_credit`. Client-side test discovery is included in the normal Vitest configuration; the focused feedback and Manual SMS suite passed **11 tests across 2 files**.
