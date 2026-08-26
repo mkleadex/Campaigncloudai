@@ -171,3 +171,6 @@
 - [x] Add migrations, upload validation, ownership/access-control, edit/delete, URL/file safety, unit, browser, build, cleanup, and administrator-role regression validation.
 - [x] Support optional administrator-uploaded thumbnails for each training video, including safe replacement and deletion with a polished fallback presentation.
 - [x] Add thumbnail file-type, size, ownership, storage, administration, user-library display, and regression validation safeguards.
+- [x] Diagnose the landing-page tRPC request returning HTML instead of JSON and identify the exact route or client trigger.
+- [x] Repair the malformed response without weakening authentication, error handling, or authenticated dashboard behavior.
+- [x] Add regression validation for landing-page data requests, rerun tests/build, and publish the verified fix.
