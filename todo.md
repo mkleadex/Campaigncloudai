@@ -190,3 +190,6 @@
 - [x] Add an administrator-only Contact Us inbox for muhammadkabir11111@gmail.com with conversation search, status handling, and secure in-app replies.
 - [x] Ensure customer contact details and message content are never exposed to other users or non-administrators, and retain auditable delivery/conversation records.
 - [x] Add database migration, authorization, input-safety, public/user/admin flows, reply, privacy, test, browser, build, cleanup, and sole-administrator regression validation.
+- [x] Review the user-provided website content and determine the most suitable CampaignCloud AI page, section, or user flow for it.
+- [x] Integrate the approved content into the existing CampaignCloud AI design, navigation, and responsive experience.
+- [x] Validate content accuracy, responsive presentation, route behavior, tests, and production build before publishing.
