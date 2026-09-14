@@ -195,3 +195,11 @@
 - [x] Validate content accuracy, responsive presentation, route behavior, tests, and production build before publishing.
 - [x] Add Create an account and Log in buttons beside the existing Start a campaign, Contact us, and See how it works hero actions without removing the top-right controls.
 - [x] Verify responsive hero CTA wrapping, route destinations, production build, and publish the update.
+- [x] Design agent, partner, and super-partner membership tiers with one-time wallet-funded upgrade prices of ₦100,000, ₦250,000, and ₦500,000 respectively.
+- [x] Add user-facing membership upgrade controls that debit the available wallet balance atomically and confirm the upgraded account type only after successful payment.
+- [x] Add super-admin controls for assigning, changing, suspending, and reviewing user membership tiers without changing the existing sole-admin authorization boundary.
+- [x] Create configurable role tags, tier permissions, and feature switches so the super admin can enable or disable assigned-customer viewing and other permitted partner capabilities.
+- [x] Add super-admin customer-to-agent/partner assignment controls and view-only assigned-customer campaign visibility with no customer editing access.
+- [x] Add configurable, auditable commission rules and earnings records for assigned-customer activity, keeping calculation and wallet-credit behavior controlled and idempotent.
+- [x] Add administrator dashboards for tier pricing, permissions, assignments, commissions, and activity while maintaining least-privilege customer access.
+- [x] Add migrations, wallet-integrity, role/permission, assignment, commission, audit, unit, browser, build, cleanup, and sole-super-admin validation before publishing.

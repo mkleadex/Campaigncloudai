@@ -15,6 +15,7 @@ import type { TrpcContext } from "./_core/context";
 import { createBolddCheckout, newBolddReference } from "./bolddPayments";
 import { getManualSmsPricing, pollManualSmsDeliveryReports, submitManualSmsCampaign } from "./manualSms";
 import { decryptManualSmsRecipient } from "./manualSmsRecipientCrypto";
+import { assignCustomerToPartner, assignedCustomerViewsForPartner, bootstrapPartnerProgram, creditPartnerCommission, partnerProgrammeForAccount, partnerProgramAdminDashboard, recordPartnerCommissionForPaidCampaign, savePartnerTierSetting, setPartnerMembershipByAdmin, unassignCustomerFromPartner, upgradePartnerMembership } from "./partnerProgram";
 
 const campaignKind = z.enum(["SMS", "Voice"]);
 const paymentStatus = z.enum(["unpaid", "pending_online", "paid"]);
@@ -27,12 +28,17 @@ const reportPresetDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a valid
 const contactStatus = z.enum(["open", "resolved", "closed"]);
 const contactPhone = z.string().trim().min(7, "Enter a valid contact phone number.").max(64).regex(/^[+()\-\s\d]+$/, "Enter a valid contact phone number.");
 const contactMessageBody = z.string().trim().min(10, "Write a message of at least 10 characters.").max(4_000, "Keep your message under 4,000 characters.");
-const DASHBOARD_SHORTCUT_IDS = ["new-sms", "manual-sms", "manual-sms-history", "new-voice", "campaigns", "wallet", "transactions", "how-to", "contact"] as const;
+const DASHBOARD_SHORTCUT_IDS = ["new-sms", "manual-sms", "manual-sms-history", "new-voice", "campaigns", "wallet", "transactions", "how-to", "contact", "partner-program"] as const;
 const dashboardShortcutId = z.enum(DASHBOARD_SHORTCUT_IDS);
 const trainingVideoUploadTypes = z.enum(["video/mp4", "video/webm", "video/ogg", "video/quicktime"]);
 const trainingThumbnailUploadTypes = z.enum(["image/jpeg", "image/png", "image/webp"]);
 const storedTrainingVideoUrl = z.string().regex(/^\/manus-storage\/training-library\/\d+\/videos\//, "Video must be a stored training-library upload.");
 const storedTrainingThumbnailUrl = z.string().regex(/^\/manus-storage\/training-library\/\d+\/thumbnails\//, "Thumbnail must be a stored training-library upload.");
+const partnerMembershipTier = z.enum(["customer", "agent", "partner", "super_partner"]);
+const upgradeablePartnerTier = z.enum(["agent", "partner", "super_partner"]);
+const partnerProfileStatus = z.enum(["active", "suspended"]);
+const partnerViewOverride = z.enum(["inherit", "enabled", "disabled"]);
+const partnerTags = z.array(z.string().trim().min(2).max(40)).max(8);
 export const STANDARD_CAMPAIGN_LEAD_MS = 48 * 60 * 60 * 1_000;
 
 const DEFAULT_GEOGRAPHY = [
@@ -394,14 +400,16 @@ export const workspaceManagementRouter = router({
     await accountForRequest(ctx);
     await bootstrapGeography();
     await bootstrapPricing();
+    await bootstrapPartnerProgram();
     return { success: true };
   }),
   overview: publicProcedure.query(async ({ ctx }) => {
     const account = await accountForRequest(ctx);
     await bootstrapGeography();
     await bootstrapPricing();
+    await bootstrapPartnerProgram();
     const wallet = await ensureWallet(account.id);
-    const [geography, campaigns, transactions, link, notifications, dedicatedNumbers, pricingTiers, manualSmsPricingRow, manualSmsCampaigns, reportPresets, shortcutPreferences, trainingLibrary, contactConversations] = await Promise.all([
+    const [geography, campaigns, transactions, link, notifications, dedicatedNumbers, pricingTiers, manualSmsPricingRow, manualSmsCampaigns, reportPresets, shortcutPreferences, trainingLibrary, contactConversations, partnerProgram, assignedCustomers] = await Promise.all([
       geographyRows(),
       campaignsFor(account.id),
       (await dbOrThrow()).select().from(walletTransactions).where(eq(walletTransactions.accountId, account.id)).orderBy(desc(walletTransactions.createdAt)).limit(25),
@@ -415,8 +423,10 @@ export const workspaceManagementRouter = router({
       shortcutPreferencesFor(account.id),
       trainingVideosForAccount(account.id),
       contactConversationsForAccount(account.id),
+      partnerProgrammeForAccount(account.id),
+      assignedCustomerViewsForPartner(account.id),
     ]);
-    return { geography, campaigns, transactions, paymentLink: link, wallet, notifications, dedicatedNumbers, pricingTiers, manualSmsPricing: manualSmsPricingRow, manualSmsCampaigns, reportPresets, shortcutPreferences, trainingVideos: trainingLibrary, contactConversations, profile: { fullName: account.fullName, organization: account.organization, email: account.email, phone: account.phone, role: account.role, accessStatus: account.accessStatus } };
+    return { geography, campaigns, transactions, paymentLink: link, wallet, notifications, dedicatedNumbers, pricingTiers, manualSmsPricing: manualSmsPricingRow, manualSmsCampaigns, reportPresets, shortcutPreferences, trainingVideos: trainingLibrary, contactConversations, partnerProgram, assignedCustomers, profile: { fullName: account.fullName, organization: account.organization, email: account.email, phone: account.phone, role: account.role, accessStatus: account.accessStatus } };
   }),
   updateProfile: publicProcedure.input(z.object({ organization: z.string().trim().max(200) })).mutation(async ({ ctx, input }) => {
     const account = await accountForRequest(ctx);
@@ -492,7 +502,24 @@ export const workspaceManagementRouter = router({
     await db.update(workspaceWallets).set({ balance: wallet.balance - campaign[0].amount }).where(eq(workspaceWallets.accountId, account.id));
     await db.update(workspaceCampaigns).set({ paymentStatus: "paid", reviewStatus: "pending_review" }).where(eq(workspaceCampaigns.id, input.campaignId));
     await db.insert(walletTransactions).values({ accountId: account.id, amount: -campaign[0].amount, type: "campaign_debit", status: "confirmed", reference: `CMP-${campaignReference(campaign[0].id)}`, note: `Payment for ${campaignReference(campaign[0].id)}` });
+    await recordPartnerCommissionForPaidCampaign(campaign[0].id).catch((error: unknown) => console.error("[Partner commission] wallet-payment record failed", error));
     return { success: true };
+  }),
+  partnerProgramme: publicProcedure.query(async ({ ctx }) => {
+    const account = await accountForRequest(ctx);
+    return partnerProgrammeForAccount(account.id);
+  }),
+  upgradePartnerMembership: publicProcedure.input(z.object({ targetTier: upgradeablePartnerTier })).mutation(async ({ ctx, input }) => {
+    const account = await accountForRequest(ctx);
+    try {
+      return await upgradePartnerMembership({ accountId: account.id, targetTier: input.targetTier });
+    } catch (error) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: error instanceof Error ? error.message : "The membership upgrade could not be completed." });
+    }
+  }),
+  assignedCustomerViews: publicProcedure.query(async ({ ctx }) => {
+    const account = await accountForRequest(ctx);
+    return assignedCustomerViewsForPartner(account.id);
   }),
   createOnlinePaymentIntent: publicProcedure.input(z.object({ amount: z.number().int().positive().max(50_000_000).optional(), campaignId: z.number().int().positive().optional() }).refine((input) => Boolean(input.campaignId || input.amount), { message: "Enter an amount or choose a campaign to pay." })).mutation(async ({ ctx, input }) => {
     const account = await accountForRequest(ctx);
@@ -643,8 +670,9 @@ export const workspaceManagementRouter = router({
       await adminForRequest(ctx);
       await bootstrapGeography();
       await bootstrapPricing();
+      await bootstrapPartnerProgram();
       const db = await dbOrThrow();
-      const [users, geography, campaigns, coupons, setting, numbers, pricingTiers, manualSmsPricingRow, manualSmsCampaigns, trainingLibrary, contactConversations] = await Promise.all([
+      const [users, geography, campaigns, coupons, setting, numbers, pricingTiers, manualSmsPricingRow, manualSmsCampaigns, trainingLibrary, contactConversations, partnerProgram] = await Promise.all([
         db.select({ id: workspaceAccounts.id, fullName: workspaceAccounts.fullName, organization: workspaceAccounts.organization, email: workspaceAccounts.email, phone: workspaceAccounts.phone, role: workspaceAccounts.role, accessStatus: workspaceAccounts.accessStatus, blockedReason: workspaceAccounts.blockedReason, createdAt: workspaceAccounts.createdAt, lastSignedIn: workspaceAccounts.lastSignedIn }).from(workspaceAccounts).orderBy(desc(workspaceAccounts.createdAt)),
         geographyRows(),
         campaignsFor(0, true),
@@ -656,8 +684,44 @@ export const workspaceManagementRouter = router({
         manualSmsSummariesFor(0, true),
         trainingVideosForAdmin(),
         contactConversationsForAdmin(),
+        partnerProgramAdminDashboard(),
       ]);
-      return { users, geography, campaigns, coupons, dedicatedNumbers: numbers, pricingTiers, manualSmsPricing: manualSmsPricingRow, manualSmsCampaigns, trainingVideos: trainingLibrary, contactConversations, paymentLink: setting[0]?.paymentLink ?? "" };
+      return { users, geography, campaigns, coupons, dedicatedNumbers: numbers, pricingTiers, manualSmsPricing: manualSmsPricingRow, manualSmsCampaigns, trainingVideos: trainingLibrary, contactConversations, partnerProgram, paymentLink: setting[0]?.paymentLink ?? "" };
+    }),
+    savePartnerTierSetting: publicProcedure.input(z.object({ tier: upgradeablePartnerTier, label: z.string().trim().min(2).max(80), upgradeFee: z.number().int().min(0).max(50_000_000), commissionPercent: z.number().int().min(0).max(100), active: z.enum(["yes", "no"]), allowAssignedCustomerView: z.enum(["yes", "no"]), autoCreditCommission: z.enum(["yes", "no"]) })).mutation(async ({ ctx, input }) => {
+      const admin = await adminForRequest(ctx);
+      await savePartnerTierSetting({ actorAccountId: admin.id, ...input });
+      return { success: true };
+    }),
+    setPartnerMembership: publicProcedure.input(z.object({ accountId: z.number().int().positive(), tier: partnerMembershipTier, status: partnerProfileStatus, tags: partnerTags, assignedCustomerViewOverride: partnerViewOverride, commissionPercentOverride: z.number().int().min(0).max(100).nullable().optional() })).mutation(async ({ ctx, input }) => {
+      const admin = await adminForRequest(ctx);
+      if (input.accountId === admin.id) throw new TRPCError({ code: "BAD_REQUEST", message: "Your administrator access is separate from programme membership and cannot be changed here." });
+      try {
+        return await setPartnerMembershipByAdmin({ actorAccountId: admin.id, ...input });
+      } catch (error) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: error instanceof Error ? error.message : "The programme membership could not be updated." });
+      }
+    }),
+    assignCustomerToPartner: publicProcedure.input(z.object({ customerAccountId: z.number().int().positive(), partnerAccountId: z.number().int().positive(), note: z.string().trim().max(280).optional() })).mutation(async ({ ctx, input }) => {
+      const admin = await adminForRequest(ctx);
+      try {
+        return await assignCustomerToPartner({ actorAccountId: admin.id, ...input });
+      } catch (error) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: error instanceof Error ? error.message : "The customer assignment could not be saved." });
+      }
+    }),
+    unassignCustomerFromPartner: publicProcedure.input(z.object({ customerAccountId: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
+      const admin = await adminForRequest(ctx);
+      return unassignCustomerFromPartner({ actorAccountId: admin.id, customerAccountId: input.customerAccountId });
+    }),
+    creditPartnerCommission: publicProcedure.input(z.object({ earningId: z.number().int().positive(), note: z.string().trim().min(3).max(280).optional() })).mutation(async ({ ctx, input }) => {
+      const admin = await adminForRequest(ctx);
+      try {
+        const result = await creditPartnerCommission({ earningId: input.earningId, actorAccountId: admin.id, note: input.note });
+        return { success: true, credited: result.credited };
+      } catch (error) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: error instanceof Error ? error.message : "The commission credit could not be completed." });
+      }
     }),
     addPricingTier: publicProcedure.input(z.object({ label: z.string().trim().min(2).max(100), minQuantity: z.number().int().positive(), maxQuantity: z.number().int().positive().nullable(), pricePerRecipient: z.number().int().positive().max(10_000_000), discountPercent: z.number().int().min(0).max(100).default(0) }).refine((input) => input.maxQuantity === null || input.maxQuantity >= input.minQuantity, { message: "Maximum quantity must be equal to or greater than minimum quantity." })).mutation(async ({ ctx, input }) => {
       await adminForRequest(ctx);
