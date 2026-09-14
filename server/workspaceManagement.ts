@@ -27,6 +27,9 @@ const reportPresetDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a valid
 const contactStatus = z.enum(["open", "resolved", "closed"]);
 const contactPhone = z.string().trim().min(7, "Enter a valid contact phone number.").max(64).regex(/^[+()\-\s\d]+$/, "Enter a valid contact phone number.");
 const contactMessageBody = z.string().trim().min(10, "Write a message of at least 10 characters.").max(4_000, "Keep your message under 4,000 characters.");
+const notificationPriority = z.enum(["standard", "important", "urgent"]);
+export const CUSTOM_NOTIFICATION_ACTION_PATHS = ["/dashboard", "/dashboard/new-sms", "/dashboard/manual-sms", "/dashboard/manual-sms-history", "/dashboard/new-voice", "/dashboard/campaigns", "/dashboard/wallet", "/dashboard/transactions", "/dashboard/how-to", "/dashboard/contact"] as const;
+const customNotificationActionPath = z.enum(CUSTOM_NOTIFICATION_ACTION_PATHS);
 const DASHBOARD_SHORTCUT_IDS = ["new-sms", "manual-sms", "manual-sms-history", "new-voice", "campaigns", "wallet", "transactions", "how-to", "contact"] as const;
 const dashboardShortcutId = z.enum(DASHBOARD_SHORTCUT_IDS);
 const trainingVideoUploadTypes = z.enum(["video/mp4", "video/webm", "video/ogg", "video/quicktime"]);
@@ -183,7 +186,7 @@ export function normalizeTrainingVideoUrl(value: string) {
   return url.toString();
 }
 
-async function createNotification(input: { recipientAccountId: number; title: string; body: string; type: "admin" | "payment" | "campaign" | "account"; createdByAccountId?: number | null }) {
+async function createNotification(input: { recipientAccountId: number; title: string; body: string; type: "admin" | "payment" | "campaign" | "account"; priority?: "standard" | "important" | "urgent"; actionPath?: typeof CUSTOM_NOTIFICATION_ACTION_PATHS[number] | null; createdByAccountId?: number | null }) {
   const db = await dbOrThrow();
   await db.insert(workspaceNotifications).values(input);
 }
@@ -801,7 +804,7 @@ export const workspaceManagementRouter = router({
       });
       return { success: true };
     }),
-    sendNotification: publicProcedure.input(z.object({ audience: z.enum(["all", "specific"]), identifier: z.string().trim().max(320).optional(), title: z.string().trim().min(3).max(140), body: z.string().trim().min(3).max(4000) })).mutation(async ({ ctx, input }) => {
+    sendNotification: publicProcedure.input(z.object({ audience: z.enum(["all", "specific"]), identifier: z.string().trim().max(320).optional(), title: z.string().trim().min(3).max(140), body: z.string().trim().min(3).max(4000), priority: notificationPriority.default("standard"), actionPath: customNotificationActionPath.nullable().optional() })).mutation(async ({ ctx, input }) => {
       const admin = await adminForRequest(ctx);
       const db = await dbOrThrow();
       let recipients: { id: number }[];
@@ -813,7 +816,7 @@ export const workspaceManagementRouter = router({
         recipients = [{ id: account.id }];
       }
       if (!recipients.length) throw new TRPCError({ code: "BAD_REQUEST", message: "No active users are available for this notification." });
-      await db.insert(workspaceNotifications).values(recipients.map((recipient) => ({ recipientAccountId: recipient.id, title: input.title, body: input.body, type: "admin" as const, createdByAccountId: admin.id })));
+      await db.insert(workspaceNotifications).values(recipients.map((recipient) => ({ recipientAccountId: recipient.id, title: input.title, body: input.body, type: "admin" as const, priority: input.priority, actionPath: input.actionPath ?? null, createdByAccountId: admin.id })));
       return { count: recipients.length };
     }),
     updateCampaignStatus: publicProcedure.input(z.object({ campaignId: z.number().int().positive(), reviewStatus: reviewStatus.optional(), deliveryStatus: deliveryStatus.optional() }).refine((input) => Boolean(input.reviewStatus || input.deliveryStatus), { message: "Choose a review or delivery status." })).mutation(async ({ ctx, input }) => {

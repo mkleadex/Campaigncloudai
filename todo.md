@@ -195,3 +195,7 @@
 - [x] Validate content accuracy, responsive presentation, route behavior, tests, and production build before publishing.
 - [x] Add Create an account and Log in buttons beside the existing Start a campaign, Contact us, and See how it works hero actions without removing the top-right controls.
 - [x] Verify responsive hero CTA wrapping, route destinations, production build, and publish the update.
+- [x] Inspect the existing in-app notification records, administrator composer, and customer notification surfaces.
+- [x] Add secure custom-notification controls for notification title, message, priority, audience selection, and optional action destination.
+- [x] Improve user notification presentation and administrator delivery feedback without exposing personal data to unintended recipients.
+- [x] Add notification permission, targeting, read-state, unit, browser, build, cleanup, and administrator-access validation before publishing.

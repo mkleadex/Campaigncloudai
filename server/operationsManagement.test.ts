@@ -102,10 +102,11 @@ describe.runIf(Boolean(process.env.DATABASE_URL))("administrator operational con
       const transactions = await db.select().from(walletTransactions).where(eq(walletTransactions.accountId, userId));
       expect(transactions.some((transaction) => transaction.type === "admin_adjustment" && transaction.amount === 2500)).toBe(true);
 
-      const notification = await caller.workspace.admin.sendNotification({ audience: "specific", identifier: `081${nonce.slice(-8)}`, title: "Operations test", body: "Specific notification delivered." });
+      const notification = await caller.workspace.admin.sendNotification({ audience: "specific", identifier: `081${nonce.slice(-8)}`, title: "Operations test", body: "Specific notification delivered.", priority: "urgent", actionPath: "/dashboard/wallet" });
       expect(notification.count).toBe(1);
       const notices = await db.select().from(workspaceNotifications).where(eq(workspaceNotifications.recipientAccountId, userId));
-      expect(notices.some((item) => item.title === "Operations test")).toBe(true);
+      expect(notices).toEqual(expect.arrayContaining([expect.objectContaining({ title: "Operations test", priority: "urgent", actionPath: "/dashboard/wallet" })]));
+      await expect(caller.workspace.admin.sendNotification({ audience: "specific", identifier: `081${nonce.slice(-8)}`, title: "Unsafe action", body: "An unsafe external destination must be rejected.", priority: "important", actionPath: "https://unsafe.example" as never })).rejects.toThrow();
 
       const number = await caller.workspace.admin.addDedicatedNumber({ number: `090${nonce.slice(-8)}`, label: "QA assignment" });
       await caller.workspace.admin.assignDedicatedNumber({ numberId: number.id, accountId: userId });
