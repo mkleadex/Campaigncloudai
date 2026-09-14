@@ -6,7 +6,7 @@ import { TRPCError } from "@trpc/server";
 import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
-import { campaignLgas, campaignPricingTiers, campaignStates, dashboardShortcutPreferences, dedicatedCampaignNumbers, manualSmsCampaigns, manualSmsDeliveryRefunds, manualSmsDeliveryReports, manualSmsPricing, manualSmsProviderBatches, manualSmsRecipientRecords, manualSmsReportPresets, paymentSettings, paymentWebhookEvents, trainingGuidance, trainingVideoProgress, trainingVideos, walletCoupons, walletTransactions, workspaceAccounts, workspaceCampaigns, workspaceNotifications, workspaceSessions, workspaceWallets } from "../drizzle/schema";
+import { campaignLgas, campaignPricingTiers, campaignStates, contactConversations, contactMessages, dashboardShortcutPreferences, dedicatedCampaignNumbers, manualSmsCampaigns, manualSmsDeliveryRefunds, manualSmsDeliveryReports, manualSmsPricing, manualSmsProviderBatches, manualSmsRecipientRecords, manualSmsReportPresets, paymentSettings, paymentWebhookEvents, trainingGuidance, trainingVideoProgress, trainingVideos, walletCoupons, walletTransactions, workspaceAccounts, workspaceCampaigns, workspaceNotifications, workspaceSessions, workspaceWallets } from "../drizzle/schema";
 import { getDb, getWorkspaceAccountForSession } from "./db";
 import { storagePut } from "./storage";
 import { hashSessionToken, WORKSPACE_SESSION_COOKIE } from "./workspaceAuth";
@@ -24,7 +24,10 @@ const campaignScheduleType = z.enum(["standard", "urgent"]);
 const storedAudioUrl = z.string().regex(/^\/manus-storage\/workspace-audio\/\d+\//, "Audio must be a stored workspace recording.");
 const reportPresetStatus = z.enum(["all", "undelivered", "pending", "delivered"]);
 const reportPresetDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a valid report date.").nullable().optional();
-const DASHBOARD_SHORTCUT_IDS = ["new-sms", "manual-sms", "manual-sms-history", "new-voice", "campaigns", "wallet", "transactions", "how-to"] as const;
+const contactStatus = z.enum(["open", "resolved", "closed"]);
+const contactPhone = z.string().trim().min(7, "Enter a valid contact phone number.").max(64).regex(/^[+()\-\s\d]+$/, "Enter a valid contact phone number.");
+const contactMessageBody = z.string().trim().min(10, "Write a message of at least 10 characters.").max(4_000, "Keep your message under 4,000 characters.");
+const DASHBOARD_SHORTCUT_IDS = ["new-sms", "manual-sms", "manual-sms-history", "new-voice", "campaigns", "wallet", "transactions", "how-to", "contact"] as const;
 const dashboardShortcutId = z.enum(DASHBOARD_SHORTCUT_IDS);
 const trainingVideoUploadTypes = z.enum(["video/mp4", "video/webm", "video/ogg", "video/quicktime"]);
 const trainingThumbnailUploadTypes = z.enum(["image/jpeg", "image/png", "image/webp"]);
@@ -183,6 +186,33 @@ export function normalizeTrainingVideoUrl(value: string) {
 async function createNotification(input: { recipientAccountId: number; title: string; body: string; type: "admin" | "payment" | "campaign" | "account"; createdByAccountId?: number | null }) {
   const db = await dbOrThrow();
   await db.insert(workspaceNotifications).values(input);
+}
+
+async function contactConversationsWithMessages(conversations: Array<typeof contactConversations.$inferSelect>) {
+  if (!conversations.length) return [];
+  const db = await dbOrThrow();
+  const conversationIds = conversations.map((conversation) => conversation.id);
+  const messages = await db.select().from(contactMessages).where(inArray(contactMessages.contactConversationId, conversationIds)).orderBy(contactMessages.createdAt);
+  return conversations.map((conversation) => ({ ...conversation, messages: messages.filter((message) => message.contactConversationId === conversation.id) }));
+}
+
+async function contactConversationsForAccount(accountId: number) {
+  const db = await dbOrThrow();
+  const conversations = await db.select().from(contactConversations).where(eq(contactConversations.accountId, accountId)).orderBy(desc(contactConversations.lastMessageAt)).limit(100);
+  return contactConversationsWithMessages(conversations);
+}
+
+async function contactConversationsForAdmin() {
+  const db = await dbOrThrow();
+  const conversations = await db.select().from(contactConversations).orderBy(desc(contactConversations.lastMessageAt)).limit(200);
+  return contactConversationsWithMessages(conversations);
+}
+
+async function notifyAdministratorsOfContact(conversation: { id: number; fullName: string; source: "public" | "workspace" }) {
+  const db = await dbOrThrow();
+  const administrators = await db.select({ id: workspaceAccounts.id }).from(workspaceAccounts).where(and(eq(workspaceAccounts.role, "admin"), eq(workspaceAccounts.accessStatus, "active")));
+  if (!administrators.length) return;
+  await db.insert(workspaceNotifications).values(administrators.map((administrator) => ({ recipientAccountId: administrator.id, title: "New Contact Us message", body: `${conversation.fullName} sent a ${conversation.source === "workspace" ? "workspace" : "website"} contact message. Open Contact Us in the administrator console to reply.`, type: "admin" as const })));
 }
 
 async function accountByIdentifier(identifier: string) {
@@ -371,7 +401,7 @@ export const workspaceManagementRouter = router({
     await bootstrapGeography();
     await bootstrapPricing();
     const wallet = await ensureWallet(account.id);
-    const [geography, campaigns, transactions, link, notifications, dedicatedNumbers, pricingTiers, manualSmsPricingRow, manualSmsCampaigns, reportPresets, shortcutPreferences, trainingLibrary] = await Promise.all([
+    const [geography, campaigns, transactions, link, notifications, dedicatedNumbers, pricingTiers, manualSmsPricingRow, manualSmsCampaigns, reportPresets, shortcutPreferences, trainingLibrary, contactConversations] = await Promise.all([
       geographyRows(),
       campaignsFor(account.id),
       (await dbOrThrow()).select().from(walletTransactions).where(eq(walletTransactions.accountId, account.id)).orderBy(desc(walletTransactions.createdAt)).limit(25),
@@ -384,8 +414,9 @@ export const workspaceManagementRouter = router({
       (await dbOrThrow()).select().from(manualSmsReportPresets).where(eq(manualSmsReportPresets.accountId, account.id)).orderBy(desc(manualSmsReportPresets.updatedAt)).limit(30),
       shortcutPreferencesFor(account.id),
       trainingVideosForAccount(account.id),
+      contactConversationsForAccount(account.id),
     ]);
-    return { geography, campaigns, transactions, paymentLink: link, wallet, notifications, dedicatedNumbers, pricingTiers, manualSmsPricing: manualSmsPricingRow, manualSmsCampaigns, reportPresets, shortcutPreferences, trainingVideos: trainingLibrary, profile: { fullName: account.fullName, organization: account.organization, email: account.email, phone: account.phone, role: account.role, accessStatus: account.accessStatus } };
+    return { geography, campaigns, transactions, paymentLink: link, wallet, notifications, dedicatedNumbers, pricingTiers, manualSmsPricing: manualSmsPricingRow, manualSmsCampaigns, reportPresets, shortcutPreferences, trainingVideos: trainingLibrary, contactConversations, profile: { fullName: account.fullName, organization: account.organization, email: account.email, phone: account.phone, role: account.role, accessStatus: account.accessStatus } };
   }),
   updateProfile: publicProcedure.input(z.object({ organization: z.string().trim().max(200) })).mutation(async ({ ctx, input }) => {
     const account = await accountForRequest(ctx);
@@ -552,6 +583,44 @@ export const workspaceManagementRouter = router({
     await db.insert(dashboardShortcutPreferences).values({ accountId: account.id, shortcutOrder: JSON.stringify(preferences.order), hiddenShortcutIds: JSON.stringify(preferences.hiddenIds) }).onDuplicateKeyUpdate({ set: { shortcutOrder: JSON.stringify(preferences.order), hiddenShortcutIds: JSON.stringify(preferences.hiddenIds) } });
     return preferences;
   }),
+  submitPublicContactMessage: publicProcedure.input(z.object({ fullName: z.string().trim().min(2, "Enter your full name.").max(200), email: z.string().trim().email("Enter a valid email address.").max(320), phone: contactPhone, message: contactMessageBody })).mutation(async ({ input }) => {
+    const db = await dbOrThrow();
+    const now = new Date();
+    const result = await db.insert(contactConversations).values({ fullName: input.fullName, email: input.email.toLowerCase(), phone: input.phone, source: "public", status: "open", lastMessageAt: now });
+    const conversationId = Number(result[0].insertId);
+    await db.insert(contactMessages).values({ contactConversationId: conversationId, senderType: "visitor", body: input.message });
+    await notifyAdministratorsOfContact({ id: conversationId, fullName: input.fullName, source: "public" });
+    return { conversationId };
+  }),
+  submitWorkspaceContactMessage: publicProcedure.input(z.object({ phone: contactPhone, message: contactMessageBody, conversationId: z.number().int().positive().optional() })).mutation(async ({ ctx, input }) => {
+    const account = await accountForRequest(ctx);
+    const db = await dbOrThrow();
+    const now = new Date();
+    if (input.conversationId) {
+      const existing = (await db.select().from(contactConversations).where(and(eq(contactConversations.id, input.conversationId), eq(contactConversations.accountId, account.id))).limit(1))[0];
+      if (!existing) throw new TRPCError({ code: "NOT_FOUND", message: "Contact conversation not found." });
+      if (existing.status === "closed") throw new TRPCError({ code: "BAD_REQUEST", message: "This contact conversation is closed. Start a new message if you still need help." });
+      await db.transaction(async (tx) => {
+        await tx.insert(contactMessages).values({ contactConversationId: existing.id, senderType: "user", senderAccountId: account.id, body: input.message });
+        await tx.update(contactConversations).set({ phone: input.phone, status: "open", lastMessageAt: now }).where(eq(contactConversations.id, existing.id));
+      });
+      await notifyAdministratorsOfContact({ id: existing.id, fullName: account.fullName, source: "workspace" });
+      return { conversationId: existing.id };
+    }
+    const result = await db.insert(contactConversations).values({ accountId: account.id, fullName: account.fullName, email: account.email, phone: input.phone, source: "workspace", status: "open", lastMessageAt: now });
+    const conversationId = Number(result[0].insertId);
+    await db.insert(contactMessages).values({ contactConversationId: conversationId, senderType: "user", senderAccountId: account.id, body: input.message });
+    await notifyAdministratorsOfContact({ id: conversationId, fullName: account.fullName, source: "workspace" });
+    return { conversationId };
+  }),
+  contactConversations: publicProcedure.query(async ({ ctx }) => {
+    const account = await accountForRequest(ctx);
+    const db = await dbOrThrow();
+    const conversations = await contactConversationsForAccount(account.id);
+    const conversationIds = conversations.map((conversation) => conversation.id);
+    if (conversationIds.length) await db.update(contactMessages).set({ readAt: new Date() }).where(and(inArray(contactMessages.contactConversationId, conversationIds), eq(contactMessages.senderType, "admin"), sql`${contactMessages.readAt} IS NULL`));
+    return conversations;
+  }),
   notifications: publicProcedure.query(async ({ ctx }) => {
     const account = await accountForRequest(ctx);
     const db = await dbOrThrow();
@@ -575,7 +644,7 @@ export const workspaceManagementRouter = router({
       await bootstrapGeography();
       await bootstrapPricing();
       const db = await dbOrThrow();
-      const [users, geography, campaigns, coupons, setting, numbers, pricingTiers, manualSmsPricingRow, manualSmsCampaigns, trainingLibrary] = await Promise.all([
+      const [users, geography, campaigns, coupons, setting, numbers, pricingTiers, manualSmsPricingRow, manualSmsCampaigns, trainingLibrary, contactConversations] = await Promise.all([
         db.select({ id: workspaceAccounts.id, fullName: workspaceAccounts.fullName, organization: workspaceAccounts.organization, email: workspaceAccounts.email, phone: workspaceAccounts.phone, role: workspaceAccounts.role, accessStatus: workspaceAccounts.accessStatus, blockedReason: workspaceAccounts.blockedReason, createdAt: workspaceAccounts.createdAt, lastSignedIn: workspaceAccounts.lastSignedIn }).from(workspaceAccounts).orderBy(desc(workspaceAccounts.createdAt)),
         geographyRows(),
         campaignsFor(0, true),
@@ -586,8 +655,9 @@ export const workspaceManagementRouter = router({
         getManualSmsPricing(),
         manualSmsSummariesFor(0, true),
         trainingVideosForAdmin(),
+        contactConversationsForAdmin(),
       ]);
-      return { users, geography, campaigns, coupons, dedicatedNumbers: numbers, pricingTiers, manualSmsPricing: manualSmsPricingRow, manualSmsCampaigns, trainingVideos: trainingLibrary, paymentLink: setting[0]?.paymentLink ?? "" };
+      return { users, geography, campaigns, coupons, dedicatedNumbers: numbers, pricingTiers, manualSmsPricing: manualSmsPricingRow, manualSmsCampaigns, trainingVideos: trainingLibrary, contactConversations, paymentLink: setting[0]?.paymentLink ?? "" };
     }),
     addPricingTier: publicProcedure.input(z.object({ label: z.string().trim().min(2).max(100), minQuantity: z.number().int().positive(), maxQuantity: z.number().int().positive().nullable(), pricePerRecipient: z.number().int().positive().max(10_000_000), discountPercent: z.number().int().min(0).max(100).default(0) }).refine((input) => input.maxQuantity === null || input.maxQuantity >= input.minQuantity, { message: "Maximum quantity must be equal to or greater than minimum quantity." })).mutation(async ({ ctx, input }) => {
       await adminForRequest(ctx);
@@ -667,6 +737,27 @@ export const workspaceManagementRouter = router({
       await adminForRequest(ctx);
       const db = await dbOrThrow();
       await db.update(trainingVideos).set({ thumbnailUrl: null, thumbnailStorageKey: null }).where(eq(trainingVideos.id, input.videoId));
+      return { success: true };
+    }),
+    replyToContactConversation: publicProcedure.input(z.object({ conversationId: z.number().int().positive(), message: contactMessageBody })).mutation(async ({ ctx, input }) => {
+      const admin = await adminForRequest(ctx);
+      const db = await dbOrThrow();
+      const conversation = (await db.select().from(contactConversations).where(eq(contactConversations.id, input.conversationId)).limit(1))[0];
+      if (!conversation) throw new TRPCError({ code: "NOT_FOUND", message: "Contact conversation not found." });
+      const now = new Date();
+      await db.transaction(async (tx) => {
+        await tx.insert(contactMessages).values({ contactConversationId: conversation.id, senderType: "admin", senderAccountId: admin.id, body: input.message });
+        await tx.update(contactConversations).set({ status: "open", lastMessageAt: now, lastAdminReplyAt: now }).where(eq(contactConversations.id, conversation.id));
+        if (conversation.accountId) await tx.insert(workspaceNotifications).values({ recipientAccountId: conversation.accountId, title: "Contact Us reply", body: "An administrator replied to your Contact Us message. Open Contact Us in your dashboard to read it.", type: "admin", createdByAccountId: admin.id });
+      });
+      return { success: true };
+    }),
+    setContactConversationStatus: publicProcedure.input(z.object({ conversationId: z.number().int().positive(), status: contactStatus })).mutation(async ({ ctx, input }) => {
+      await adminForRequest(ctx);
+      const db = await dbOrThrow();
+      const existing = (await db.select({ id: contactConversations.id }).from(contactConversations).where(eq(contactConversations.id, input.conversationId)).limit(1))[0];
+      if (!existing) throw new TRPCError({ code: "NOT_FOUND", message: "Contact conversation not found." });
+      await db.update(contactConversations).set({ status: input.status }).where(eq(contactConversations.id, input.conversationId));
       return { success: true };
     }),
     financeAudit: publicProcedure.query(async ({ ctx }) => {

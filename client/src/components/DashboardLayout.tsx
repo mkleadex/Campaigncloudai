@@ -42,7 +42,7 @@ const secondary = [
   { label: "Notifications", icon: Bell, href: "/dashboard/notifications" },
   { label: "Profile", icon: UserRound, href: "/dashboard/profile" },
   { label: "Security", icon: ShieldCheck, href: "/dashboard/security" },
-  { label: "Support", icon: CircleHelp },
+  { label: "Contact us", icon: CircleHelp, href: "/dashboard/contact" },
 ];
 
 type Props = { children: ReactNode; title: string; eyebrow?: string; action?: ReactNode };

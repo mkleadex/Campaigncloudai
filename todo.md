@@ -179,3 +179,14 @@
 - [x] Apply qualifying Manual SMS refunds safely from provider callbacks and scheduled delivery reconciliation without changing successful-delivery treatment.
 - [x] Show customers clear per-campaign refund outcomes while retaining privacy-safe, aggregate-only administrator auditing.
 - [x] Add delivery-state, duplicate-callback, reconciliation, wallet-ledger, privacy, unit, browser, cleanup, and sole-administrator regression validation.
+- [x] Defer the requested custom mailbox assessment at the user’s direction; no domain-email configuration was changed.
+- [x] Defer mailbox-provider selection and authentication until the user resumes the external email project.
+- [x] Do not create or connect a mailbox without domain verification and provider authorization.
+- [x] Replace the requested email dashboard with the completed administrator-only in-app Contact Us inbox.
+- [x] Exclude mailbox security and provider validation from this release because external email setup was deferred.
+- [x] Defer custom-mailbox provisioning and replace it with a secure in-app Contact Us messaging feature.
+- [x] Add a public Contact Us form with full name, email, phone number, message, validation, and safe submission feedback.
+- [x] Add an authenticated dashboard Contact Us experience that identifies the signed-in sender while allowing an up-to-date contact phone number and message.
+- [x] Add an administrator-only Contact Us inbox for muhammadkabir11111@gmail.com with conversation search, status handling, and secure in-app replies.
+- [x] Ensure customer contact details and message content are never exposed to other users or non-administrators, and retain auditable delivery/conversation records.
+- [x] Add database migration, authorization, input-safety, public/user/admin flows, reply, privacy, test, browser, build, cleanup, and sole-administrator regression validation.

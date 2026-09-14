@@ -58,6 +58,32 @@ export const workspaceNotifications = mysqlTable("workspaceNotifications", {
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
 
+/** Private support conversations from public visitors or signed-in workspace users. */
+export const contactConversations = mysqlTable("contactConversations", {
+  id: int("id").autoincrement().primaryKey(),
+  accountId: int("accountId"),
+  fullName: varchar("fullName", { length: 200 }).notNull(),
+  email: varchar("email", { length: 320 }).notNull(),
+  phone: varchar("phone", { length: 64 }).notNull(),
+  source: mysqlEnum("source", ["public", "workspace"]).notNull(),
+  status: mysqlEnum("status", ["open", "resolved", "closed"]).notNull().default("open"),
+  lastMessageAt: timestamp("lastMessageAt").defaultNow().notNull(),
+  lastAdminReplyAt: timestamp("lastAdminReplyAt"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+/** Individual messages for a contact conversation. Only its workspace owner and administrators may read them. */
+export const contactMessages = mysqlTable("contactMessages", {
+  id: int("id").autoincrement().primaryKey(),
+  contactConversationId: int("contactConversationId").notNull(),
+  senderType: mysqlEnum("senderType", ["visitor", "user", "admin"]).notNull(),
+  senderAccountId: int("senderAccountId"),
+  body: text("body").notNull(),
+  readAt: timestamp("readAt"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
 /** Administrator-controlled dedicated campaign numbers, optionally assigned to a workspace user. */
 export const dedicatedCampaignNumbers = mysqlTable("dedicatedCampaignNumbers", {
   id: int("id").autoincrement().primaryKey(),

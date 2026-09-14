@@ -16,6 +16,8 @@ import AdminManualSmsPage from "./pages/AdminManualSmsPage";
 import AdminWalletSummaryPage from "./pages/AdminWalletSummaryPage";
 import CampaignWizard from "./pages/CampaignWizard";
 import CampaignsPage from "./pages/CampaignsPage";
+import ContactUsDashboardPage from "./pages/ContactUsDashboardPage";
+import ContactUsPage from "./pages/ContactUsPage";
 import Dashboard from "./pages/Dashboard";
 import FinanceAuditPage from "./pages/FinanceAuditPage";
 import Home from "./pages/Home";
@@ -41,6 +43,7 @@ function Router() {
       <Route path="/dashboard/manual-sms" component={ManualSmsPage} />
       <Route path="/dashboard/manual-sms-history" component={ManualSmsHistoryPage} />
       <Route path="/dashboard/how-to" component={HowToUsePage} />
+      <Route path="/dashboard/contact" component={ContactUsDashboardPage} />
       <Route path="/dashboard/new-voice" component={CampaignWizard} />
       <Route path="/dashboard/campaigns" component={CampaignsPage} />
       <Route path="/dashboard/wallet" component={WalletPage} />
@@ -53,6 +56,7 @@ function Router() {
       <Route path="/admin/wallets" component={AdminWalletSummaryPage} />
       <Route path="/admin/finance" component={FinanceAuditPage} />
       <Route path="/security" component={SecurityPage} />
+      <Route path="/contact" component={ContactUsPage} />
       <Route path="/legal/:page" component={LegalPage} />
       <Route path="/404" component={NotFound} />
       <Route component={NotFound} />
