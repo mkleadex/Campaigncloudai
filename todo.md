@@ -174,3 +174,8 @@
 - [x] Diagnose the landing-page tRPC request returning HTML instead of JSON and identify the exact route or client trigger.
 - [x] Repair the malformed response without weakening authentication, error handling, or authenticated dashboard behavior.
 - [x] Add regression validation for landing-page data requests, rerun tests/build, and publish the verified fix.
+- [x] Define the final Manual SMS delivery statuses that qualify for an automatic refund and leave pending or unknown statuses unchanged.
+- [x] Add durable, idempotent refund tracking so each accepted but definitively undelivered recipient page is refunded no more than once.
+- [x] Apply qualifying Manual SMS refunds safely from provider callbacks and scheduled delivery reconciliation without changing successful-delivery treatment.
+- [x] Show customers clear per-campaign refund outcomes while retaining privacy-safe, aggregate-only administrator auditing.
+- [x] Add delivery-state, duplicate-callback, reconciliation, wallet-ledger, privacy, unit, browser, cleanup, and sole-administrator regression validation.

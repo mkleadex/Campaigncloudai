@@ -6,7 +6,7 @@
 import type { Request, Response } from "express";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { randomBytes, randomUUID } from "node:crypto";
-import { manualSmsCampaigns, manualSmsDeliveryReports, manualSmsPollingSettings, manualSmsPricing, manualSmsProviderBatches, manualSmsRecipientRecords, walletTransactions, workspaceWallets } from "../drizzle/schema";
+import { manualSmsCampaigns, manualSmsDeliveryRefunds, manualSmsDeliveryReports, manualSmsPollingSettings, manualSmsPricing, manualSmsProviderBatches, manualSmsRecipientRecords, walletTransactions, workspaceWallets } from "../drizzle/schema";
 import { getDb } from "./db";
 import { ENV } from "./_core/env";
 import { sdk } from "./_core/sdk";
@@ -21,6 +21,7 @@ const MAX_RECIPIENTS_PER_CAMPAIGN = 5_000;
 type HollaRecipient = { number: string; masked: string; lookupHash: string };
 type ParsedProviderResponse = { accepted: HollaRecipient[]; messageIds: Array<{ recipientMasked: string; recipientLookupHash: string; providerMessageId: string }>; response: string; error: string | null };
 const inProgressDeliveryStatuses = new Set(["SUBMITTED", "SUBMIT", "ACCEPTED", "ACCEPTD", "PENDING", "PROCESSING", "PROCESSED"]);
+const refundableDeliveryFailureStatuses = new Set(["UNDELIV", "UNDELIVERED", "EXPIRED", "REJECTD", "REJECTED", "FAILED", "FAILURE"]);
 
 function secureToken() {
   return randomBytes(32).toString("hex");
@@ -68,6 +69,11 @@ export function shouldCompleteManualSms(campaignStatus: string, acceptedCount: n
 
 export function isManualSmsFinalDeliveryStatus(status: string) {
   return Boolean(status) && !inProgressDeliveryStatuses.has(status.toUpperCase());
+}
+
+/** Only explicit provider-confirmed non-delivery states qualify; pending and unknown states never trigger a refund. */
+export function isManualSmsRefundableDeliveryStatus(status: string) {
+  return refundableDeliveryFailureStatuses.has(status.trim().toUpperCase());
 }
 
 export function normalizeHollaTagsDeliveryStatus(response: string) {
@@ -125,6 +131,34 @@ async function hollaTagsReport(providerMessageId: string) {
   return normalizeHollaTagsDeliveryStatus(text);
 }
 
+function isDuplicateKeyError(error: unknown) {
+  return Boolean(error && typeof error === "object" && ("code" in error && (error as { code?: string }).code === "ER_DUP_ENTRY" || "errno" in error && (error as { errno?: number }).errno === 1062));
+}
+
+/** Credits one message-page charge at most once for a provider-confirmed failed final delivery. */
+async function refundManualSmsDeliveryFailure(input: { campaignId: number; accountId: number; deliveryReportId: number; status: string; messagePages: number; pricePerPage: number }) {
+  if (!isManualSmsRefundableDeliveryStatus(input.status)) return 0;
+  const amount = input.messagePages * input.pricePerPage;
+  if (amount <= 0) return 0;
+  const db = await getDb();
+  if (!db) throw new Error("Database unavailable.");
+
+  try {
+    return await db.transaction(async (tx) => {
+      const existing = (await tx.select({ id: manualSmsDeliveryRefunds.id }).from(manualSmsDeliveryRefunds).where(eq(manualSmsDeliveryRefunds.manualSmsDeliveryReportId, input.deliveryReportId)).limit(1))[0];
+      if (existing) return 0;
+      await tx.insert(manualSmsDeliveryRefunds).values({ manualSmsCampaignId: input.campaignId, manualSmsDeliveryReportId: input.deliveryReportId, accountId: input.accountId, amount, status: "confirmed" });
+      await tx.update(workspaceWallets).set({ balance: sql`${workspaceWallets.balance} + ${amount}` }).where(eq(workspaceWallets.accountId, input.accountId));
+      await tx.insert(walletTransactions).values({ accountId: input.accountId, manualSmsCampaignId: input.campaignId, amount, type: "manual_sms_refund", status: "confirmed", reference: `MSMS-DLR-R-${input.deliveryReportId}`, provider: PROVIDER, note: `Automatic Manual SMS refund for confirmed ${input.status.trim().toUpperCase()} delivery` });
+      return amount;
+    });
+  } catch (error) {
+    // The database unique key on delivery-report ID protects concurrent callbacks and cron retries.
+    if (isDuplicateKeyError(error)) return 0;
+    throw error;
+  }
+}
+
 async function refreshManualSmsCampaignOutcome(campaignId: number) {
   const db = await getDb();
   if (!db) throw new Error("Database unavailable.");
@@ -141,7 +175,11 @@ async function refreshManualSmsCampaignOutcome(campaignId: number) {
   }
   if (acceptedCount > 0 && statuses.length >= acceptedCount && statuses.every(isManualSmsFinalDeliveryStatus)) {
     const undeliveredCount = statuses.filter((status) => status !== "DELIVRD").length;
-    await db.update(manualSmsCampaigns).set({ status: "partial", statusDetail: `${undeliveredCount} provider delivery report${undeliveredCount === 1 ? " was" : "s were"} not delivered.` }).where(eq(manualSmsCampaigns.id, campaignId));
+    const refunds = await db.select().from(manualSmsDeliveryRefunds).where(eq(manualSmsDeliveryRefunds.manualSmsCampaignId, campaignId));
+    const refundedAmount = refunds.reduce((total, refund) => total + refund.amount, 0);
+    const refundedCount = refunds.length;
+    const refundDetail = refundedAmount > 0 ? ` Automatic wallet refund of ₦${refundedAmount.toLocaleString("en-NG")} issued for ${refundedCount} confirmed failed deliver${refundedCount === 1 ? "y" : "ies"}.` : "";
+    await db.update(manualSmsCampaigns).set({ status: "partial", statusDetail: `${undeliveredCount} provider delivery report${undeliveredCount === 1 ? " was" : "s were"} not delivered.${refundDetail}` }).where(eq(manualSmsCampaigns.id, campaignId));
     return "partial";
   }
   return campaign.status;
@@ -169,6 +207,8 @@ export async function pollManualSmsDeliveryReports(input: { accountId?: number; 
   let checkedCount = 0;
   let updatedCount = 0;
   let errorCount = 0;
+  let refundedAmount = 0;
+  let refundedDeliveryCount = 0;
   for (const entry of candidates) {
     checkedCount += 1;
     try {
@@ -180,7 +220,9 @@ export async function pollManualSmsDeliveryReports(input: { accountId?: number; 
         continue;
       }
       const changed = entry.report.status !== status;
+      const refund = await refundManualSmsDeliveryFailure({ campaignId: entry.campaign.id, accountId: entry.campaign.accountId, deliveryReportId: entry.report.id, status, messagePages: entry.campaign.messagePages, pricePerPage: entry.campaign.pricePerPage });
       await db.update(manualSmsDeliveryReports).set({ status, lastPolledAt: now, completedAt: isManualSmsFinalDeliveryStatus(status) ? now : null }).where(eq(manualSmsDeliveryReports.id, entry.report.id));
+      if (refund > 0) { refundedAmount += refund; refundedDeliveryCount += 1; }
       campaignIds.add(entry.campaign.id);
       if (changed) updatedCount += 1;
     } catch {
@@ -189,7 +231,7 @@ export async function pollManualSmsDeliveryReports(input: { accountId?: number; 
   }
   const campaignStatuses: Record<number, string | null> = {};
   for (const campaignId of Array.from(campaignIds)) campaignStatuses[campaignId] = await refreshManualSmsCampaignOutcome(campaignId);
-  return { checkedCount, updatedCount, errorCount, campaignStatuses };
+  return { checkedCount, updatedCount, errorCount, refundedAmount, refundedDeliveryCount, campaignStatuses };
 }
 
 export async function getManualSmsPricing() {
@@ -281,6 +323,12 @@ export async function hollaTagsDeliveryHandler(req: Request, res: Response) {
     const status = String(req.body?.status ?? "UNKNOWN").slice(0, 40).toUpperCase();
     const suppliedDoneAt = req.body?.done_date ? new Date(String(req.body.done_date)) : null;
     const completedAt = suppliedDoneAt && !Number.isNaN(suppliedDoneAt.getTime()) ? suppliedDoneAt : new Date();
+    const report = (await db.select().from(manualSmsDeliveryReports).where(and(eq(manualSmsDeliveryReports.manualSmsProviderBatchId, batch[0].id), eq(manualSmsDeliveryReports.providerMessageId, messageId))).limit(1))[0];
+    if (report?.completedAt && isManualSmsFinalDeliveryStatus(report.status)) return res.status(200).json({ status: "ok" });
+    if (report) {
+      const campaign = (await db.select().from(manualSmsCampaigns).where(eq(manualSmsCampaigns.id, batch[0].manualSmsCampaignId)).limit(1))[0];
+      if (campaign) await refundManualSmsDeliveryFailure({ campaignId: campaign.id, accountId: campaign.accountId, deliveryReportId: report.id, status, messagePages: campaign.messagePages, pricePerPage: campaign.pricePerPage });
+    }
     await db.update(manualSmsDeliveryReports).set({ status, statusCode: req.body?.status_code ? String(req.body.status_code).slice(0, 40) : null, operator: req.body?.operator ? String(req.body.operator).slice(0, 120) : null, providerCost: req.body?.cost ? String(req.body.cost).slice(0, 40) : null, completedAt }).where(and(eq(manualSmsDeliveryReports.manualSmsProviderBatchId, batch[0].id), eq(manualSmsDeliveryReports.providerMessageId, messageId)));
     await refreshManualSmsCampaignOutcome(batch[0].manualSmsCampaignId);
     return res.status(200).json({ status: "ok" });

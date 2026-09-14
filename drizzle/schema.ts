@@ -187,6 +187,17 @@ export const manualSmsDeliveryReports = mysqlTable("manualSmsDeliveryReports", {
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
 
+/** One immutable, idempotent wallet-refund decision for a provider-confirmed failed delivery report. */
+export const manualSmsDeliveryRefunds = mysqlTable("manualSmsDeliveryRefunds", {
+  id: int("id").autoincrement().primaryKey(),
+  manualSmsCampaignId: int("manualSmsCampaignId").notNull(),
+  manualSmsDeliveryReportId: int("manualSmsDeliveryReportId").notNull().unique(),
+  accountId: int("accountId").notNull(),
+  amount: int("amount").notNull(),
+  status: mysqlEnum("status", ["confirmed"]).notNull().default("confirmed"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
 /** Opaque, hashed browser sessions for password-based workspace accounts. */
 export const workspaceSessions = mysqlTable("workspaceSessions", {
   id: int("id").autoincrement().primaryKey(),
@@ -349,6 +360,7 @@ export type ManualSmsCampaign = typeof manualSmsCampaigns.$inferSelect;
 export type ManualSmsProviderBatch = typeof manualSmsProviderBatches.$inferSelect;
 export type ManualSmsRecipientRecord = typeof manualSmsRecipientRecords.$inferSelect;
 export type ManualSmsDeliveryReport = typeof manualSmsDeliveryReports.$inferSelect;
+export type ManualSmsDeliveryRefund = typeof manualSmsDeliveryRefunds.$inferSelect;
 export type WalletTransaction = typeof walletTransactions.$inferSelect;
 export type PaymentWebhookEvent = typeof paymentWebhookEvents.$inferSelect;
 export type WalletCoupon = typeof walletCoupons.$inferSelect;

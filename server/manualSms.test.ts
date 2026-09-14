@@ -1,8 +1,8 @@
 import { eq, inArray } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
-import { manualSmsCampaigns, manualSmsDeliveryReports, manualSmsPricing, manualSmsProviderBatches, walletTransactions, workspaceAccounts, workspaceSessions, workspaceWallets } from "../drizzle/schema";
+import { manualSmsCampaigns, manualSmsDeliveryRefunds, manualSmsDeliveryReports, manualSmsPricing, manualSmsProviderBatches, walletTransactions, workspaceAccounts, workspaceSessions, workspaceWallets } from "../drizzle/schema";
 import { getDb } from "./db";
-import { getManualSmsPricing, hollaTagsDeliveryHandler, isManualSmsFinalDeliveryStatus, manualSmsPageCount, maskManualRecipient, normalizeHollaTagsDeliveryStatus, normalizeManualRecipients, parseHollaTagsSubmissionResponse, pollManualSmsDeliveryReports, redactProviderResponse, shouldCompleteManualSms, submitManualSmsCampaign, validateManualSenderId } from "./manualSms";
+import { getManualSmsPricing, hollaTagsDeliveryHandler, isManualSmsFinalDeliveryStatus, isManualSmsRefundableDeliveryStatus, manualSmsPageCount, maskManualRecipient, normalizeHollaTagsDeliveryStatus, normalizeManualRecipients, parseHollaTagsSubmissionResponse, pollManualSmsDeliveryReports, redactProviderResponse, shouldCompleteManualSms, submitManualSmsCampaign, validateManualSenderId } from "./manualSms";
 import { appRouter } from "./routers";
 import type { TrpcContext } from "./_core/context";
 import { hashSessionToken, WORKSPACE_SESSION_COOKIE } from "./workspaceAuth";
@@ -71,6 +71,10 @@ describe("Manual SMS input safeguards", () => {
     expect(normalizeHollaTagsDeliveryStatus("error_credit")).toBeNull();
     expect(isManualSmsFinalDeliveryStatus("DELIVRD")).toBe(true);
     expect(isManualSmsFinalDeliveryStatus("SUBMITTED")).toBe(false);
+    expect(isManualSmsRefundableDeliveryStatus("UNDELIV")).toBe(true);
+    expect(isManualSmsRefundableDeliveryStatus("EXPIRED")).toBe(true);
+    expect(isManualSmsRefundableDeliveryStatus("DELIVRD")).toBe(false);
+    expect(isManualSmsRefundableDeliveryStatus("UNKNOWN")).toBe(false);
   });
 });
 
@@ -193,6 +197,71 @@ describe.runIf(Boolean(process.env.DATABASE_URL))("Manual SMS provider failure s
     }
   }, 15_000);
 
+  it("automatically refunds one accepted recipient exactly once after a confirmed UNDELIV callback", async () => {
+    const db = await getDb();
+    if (!db) throw new Error("Test database is unavailable.");
+    const pricing = await getManualSmsPricing();
+    if (!pricing) throw new Error("A Manual SMS price is required for this regression test.");
+    const nonce = `${Date.now()}${Math.floor(Math.random() * 10_000)}`;
+    const accountResult = await db.insert(workspaceAccounts).values({ fullName: "Manual SMS Delivery Refund QA", organization: "CampaignCloud QA", email: `manual.sms.delivery.refund.${nonce}@example.com`, phone: `086${nonce.slice(-8)}`, passwordHash: "test-only" });
+    const accountId = Number(accountResult[0].insertId);
+    const sessionToken = `manual-sms-delivery-refund-${nonce}`;
+
+    try {
+      await db.insert(workspaceWallets).values({ accountId, balance: 0 });
+      await db.insert(workspaceSessions).values({ accountId, tokenHash: hashSessionToken(sessionToken), expiresAt: new Date(Date.now() + 60_000) });
+      const campaignResult = await db.insert(manualSmsCampaigns).values({ accountId, senderId: "QATest", message: "Controlled delivery refund", recipientCount: 1, messagePages: 1, pricePerPage: pricing.pricePerPage, amount: pricing.pricePerPage, consentConfirmed: "yes", status: "submitted" });
+      const campaignId = Number(campaignResult[0].insertId);
+      const providerMessageId = `qa-refund-message-${nonce}`;
+      const callbackToken = `qa-refund-callback-${nonce}`;
+      const batchResult = await db.insert(manualSmsProviderBatches).values({ manualSmsCampaignId: campaignId, batchIndex: 0, recipientCount: 1, acceptedRecipientCount: 1, messageUuid: `qa-refund-uuid-${nonce}`, callbackToken, status: "accepted", providerResponse: "sent" });
+      const batchId = Number(batchResult[0].insertId);
+      const reportResult = await db.insert(manualSmsDeliveryReports).values({ manualSmsProviderBatchId: batchId, providerMessageId, recipientMasked: "23480••••678", status: "SUBMITTED" });
+      const reportId = Number(reportResult[0].insertId);
+      const res = { status: vi.fn().mockReturnThis(), json: vi.fn() };
+      const callback = { params: { token: callbackToken }, body: { message_id: providerMessageId, status: "UNDELIV", status_code: "255", operator: "QA carrier" } } as never;
+
+      await hollaTagsDeliveryHandler(callback, res as never);
+      await hollaTagsDeliveryHandler(callback, res as never);
+
+      const [campaign] = await db.select().from(manualSmsCampaigns).where(eq(manualSmsCampaigns.id, campaignId)).limit(1);
+      const [wallet] = await db.select().from(workspaceWallets).where(eq(workspaceWallets.accountId, accountId)).limit(1);
+      const refunds = await db.select().from(manualSmsDeliveryRefunds).where(eq(manualSmsDeliveryRefunds.manualSmsDeliveryReportId, reportId));
+      const refundTransactions = await db.select().from(walletTransactions).where(eq(walletTransactions.manualSmsCampaignId, campaignId));
+      const userContext = { req: { headers: { cookie: `${WORKSPACE_SESSION_COOKIE}=${sessionToken}` }, protocol: "https", get: () => "example.test" }, res: { clearCookie: () => undefined, cookie: () => undefined } } as unknown as TrpcContext;
+      const userOverview = await appRouter.createCaller(userContext).workspace.overview();
+      const userHistory = userOverview.manualSmsCampaigns.find((item) => item.id === campaignId);
+
+      expect(wallet?.balance).toBe(pricing.pricePerPage);
+      expect(refunds).toHaveLength(1);
+      expect(refunds[0]).toMatchObject({ accountId, manualSmsCampaignId: campaignId, amount: pricing.pricePerPage, status: "confirmed" });
+      expect(refundTransactions.filter((transaction) => transaction.type === "manual_sms_refund")).toHaveLength(1);
+      expect(campaign).toMatchObject({ status: "partial" });
+      expect(campaign?.statusDetail).toContain(`Automatic wallet refund of ₦${pricing.pricePerPage.toLocaleString("en-NG")}`);
+      expect(userHistory).toMatchObject({ refundedAmount: pricing.pricePerPage, deliveryFailureRefundAmount: pricing.pricePerPage, netChargedAmount: 0 });
+      expect(JSON.stringify({ campaign, refunds, refundTransactions })).not.toContain("2348012345678");
+    } finally {
+      await db.delete(workspaceSessions).where(eq(workspaceSessions.accountId, accountId));
+      const campaigns = await db.select().from(manualSmsCampaigns).where(eq(manualSmsCampaigns.accountId, accountId));
+      const campaignIds = campaigns.map((campaign) => campaign.id);
+      if (campaignIds.length) {
+        const batches = await db.select().from(manualSmsProviderBatches).where(inArray(manualSmsProviderBatches.manualSmsCampaignId, campaignIds));
+        const batchIds = batches.map((batch) => batch.id);
+        if (batchIds.length) {
+          const reports = await db.select().from(manualSmsDeliveryReports).where(inArray(manualSmsDeliveryReports.manualSmsProviderBatchId, batchIds));
+          const reportIds = reports.map((report) => report.id);
+          if (reportIds.length) await db.delete(manualSmsDeliveryRefunds).where(inArray(manualSmsDeliveryRefunds.manualSmsDeliveryReportId, reportIds));
+          await db.delete(manualSmsDeliveryReports).where(inArray(manualSmsDeliveryReports.manualSmsProviderBatchId, batchIds));
+        }
+        await db.delete(manualSmsProviderBatches).where(inArray(manualSmsProviderBatches.manualSmsCampaignId, campaignIds));
+        await db.delete(manualSmsCampaigns).where(inArray(manualSmsCampaigns.id, campaignIds));
+      }
+      await db.delete(walletTransactions).where(eq(walletTransactions.accountId, accountId));
+      await db.delete(workspaceWallets).where(eq(workspaceWallets.accountId, accountId));
+      await db.delete(workspaceAccounts).where(eq(workspaceAccounts.id, accountId));
+    }
+  }, 15_000);
+
   it("reconciles a pending provider message through the report API and completes the campaign without retaining a raw recipient", async () => {
     const db = await getDb();
     if (!db) throw new Error("Test database is unavailable.");
@@ -229,6 +298,54 @@ describe.runIf(Boolean(process.env.DATABASE_URL))("Manual SMS provider failure s
         await db.delete(manualSmsProviderBatches).where(inArray(manualSmsProviderBatches.manualSmsCampaignId, campaignIds));
         await db.delete(manualSmsCampaigns).where(inArray(manualSmsCampaigns.id, campaignIds));
       }
+      await db.delete(workspaceAccounts).where(eq(workspaceAccounts.id, accountId));
+    }
+  }, 15_000);
+
+  it("refunds a provider-confirmed UNDELIV status found by scheduled reconciliation", async () => {
+    const db = await getDb();
+    if (!db) throw new Error("Test database is unavailable.");
+    const pricing = await getManualSmsPricing();
+    if (!pricing) throw new Error("A Manual SMS price is required for this regression test.");
+    const nonce = `${Date.now()}${Math.floor(Math.random() * 10_000)}`;
+    const accountResult = await db.insert(workspaceAccounts).values({ fullName: "Manual SMS Poll Refund QA", organization: "CampaignCloud QA", email: `manual.sms.poll.refund.${nonce}@example.com`, phone: `087${nonce.slice(-8)}`, passwordHash: "test-only" });
+    const accountId = Number(accountResult[0].insertId);
+
+    try {
+      await db.insert(workspaceWallets).values({ accountId, balance: 0 });
+      const campaignResult = await db.insert(manualSmsCampaigns).values({ accountId, senderId: "QATest", message: "Controlled reconciliation refund", recipientCount: 1, messagePages: 1, pricePerPage: pricing.pricePerPage, amount: pricing.pricePerPage, consentConfirmed: "yes", status: "submitted" });
+      const campaignId = Number(campaignResult[0].insertId);
+      const batchResult = await db.insert(manualSmsProviderBatches).values({ manualSmsCampaignId: campaignId, batchIndex: 0, recipientCount: 1, acceptedRecipientCount: 1, messageUuid: `qa-poll-refund-uuid-${nonce}`, callbackToken: `qa-poll-refund-token-${nonce}`, status: "accepted", providerResponse: "sent" });
+      const batchId = Number(batchResult[0].insertId);
+      const reportResult = await db.insert(manualSmsDeliveryReports).values({ manualSmsProviderBatchId: batchId, providerMessageId: `qa-poll-refund-message-${nonce}`, recipientMasked: "23480••••678", status: "SUBMITTED" });
+      const reportId = Number(reportResult[0].insertId);
+      vi.stubGlobal("fetch", vi.fn(async () => new Response("UNDELIV", { status: 200, headers: { "Content-Type": "text/plain" } })));
+
+      const result = await pollManualSmsDeliveryReports({ accountId, campaignId });
+      const [wallet] = await db.select().from(workspaceWallets).where(eq(workspaceWallets.accountId, accountId)).limit(1);
+      const refunds = await db.select().from(manualSmsDeliveryRefunds).where(eq(manualSmsDeliveryRefunds.manualSmsDeliveryReportId, reportId));
+
+      expect(result).toMatchObject({ checkedCount: 1, updatedCount: 1, errorCount: 0, refundedAmount: pricing.pricePerPage, refundedDeliveryCount: 1, campaignStatuses: { [campaignId]: "partial" } });
+      expect(wallet?.balance).toBe(pricing.pricePerPage);
+      expect(refunds).toHaveLength(1);
+    } finally {
+      vi.unstubAllGlobals();
+      const campaigns = await db.select().from(manualSmsCampaigns).where(eq(manualSmsCampaigns.accountId, accountId));
+      const campaignIds = campaigns.map((campaign) => campaign.id);
+      if (campaignIds.length) {
+        const batches = await db.select().from(manualSmsProviderBatches).where(inArray(manualSmsProviderBatches.manualSmsCampaignId, campaignIds));
+        const batchIds = batches.map((batch) => batch.id);
+        if (batchIds.length) {
+          const reports = await db.select().from(manualSmsDeliveryReports).where(inArray(manualSmsDeliveryReports.manualSmsProviderBatchId, batchIds));
+          const reportIds = reports.map((report) => report.id);
+          if (reportIds.length) await db.delete(manualSmsDeliveryRefunds).where(inArray(manualSmsDeliveryRefunds.manualSmsDeliveryReportId, reportIds));
+          await db.delete(manualSmsDeliveryReports).where(inArray(manualSmsDeliveryReports.manualSmsProviderBatchId, batchIds));
+        }
+        await db.delete(manualSmsProviderBatches).where(inArray(manualSmsProviderBatches.manualSmsCampaignId, campaignIds));
+        await db.delete(manualSmsCampaigns).where(inArray(manualSmsCampaigns.id, campaignIds));
+      }
+      await db.delete(walletTransactions).where(eq(walletTransactions.accountId, accountId));
+      await db.delete(workspaceWallets).where(eq(workspaceWallets.accountId, accountId));
       await db.delete(workspaceAccounts).where(eq(workspaceAccounts.id, accountId));
     }
   }, 15_000);

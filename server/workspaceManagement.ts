@@ -6,7 +6,7 @@ import { TRPCError } from "@trpc/server";
 import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
-import { campaignLgas, campaignPricingTiers, campaignStates, dashboardShortcutPreferences, dedicatedCampaignNumbers, manualSmsCampaigns, manualSmsDeliveryReports, manualSmsPricing, manualSmsProviderBatches, manualSmsRecipientRecords, manualSmsReportPresets, paymentSettings, paymentWebhookEvents, trainingGuidance, trainingVideoProgress, trainingVideos, walletCoupons, walletTransactions, workspaceAccounts, workspaceCampaigns, workspaceNotifications, workspaceSessions, workspaceWallets } from "../drizzle/schema";
+import { campaignLgas, campaignPricingTiers, campaignStates, dashboardShortcutPreferences, dedicatedCampaignNumbers, manualSmsCampaigns, manualSmsDeliveryRefunds, manualSmsDeliveryReports, manualSmsPricing, manualSmsProviderBatches, manualSmsRecipientRecords, manualSmsReportPresets, paymentSettings, paymentWebhookEvents, trainingGuidance, trainingVideoProgress, trainingVideos, walletCoupons, walletTransactions, workspaceAccounts, workspaceCampaigns, workspaceNotifications, workspaceSessions, workspaceWallets } from "../drizzle/schema";
 import { getDb, getWorkspaceAccountForSession } from "./db";
 import { storagePut } from "./storage";
 import { hashSessionToken, WORKSPACE_SESSION_COOKIE } from "./workspaceAuth";
@@ -275,15 +275,20 @@ async function campaignsFor(accountId: number, all = false) {
 async function manualSmsSummariesFor(accountId: number, all = false) {
   const db = await dbOrThrow();
   const rows = all ? await db.select().from(manualSmsCampaigns).orderBy(desc(manualSmsCampaigns.createdAt)).limit(200) : await db.select().from(manualSmsCampaigns).where(eq(manualSmsCampaigns.accountId, accountId)).orderBy(desc(manualSmsCampaigns.createdAt)).limit(100);
-  const [batches, reports, accounts] = await Promise.all([
+  const [batches, reports, deliveryRefunds, refundTransactions, accounts] = await Promise.all([
     db.select().from(manualSmsProviderBatches),
     db.select().from(manualSmsDeliveryReports),
+    db.select().from(manualSmsDeliveryRefunds),
+    db.select().from(walletTransactions).where(and(eq(walletTransactions.type, "manual_sms_refund"), eq(walletTransactions.status, "confirmed"))),
     all ? db.select({ id: workspaceAccounts.id, fullName: workspaceAccounts.fullName, email: workspaceAccounts.email }).from(workspaceAccounts) : Promise.resolve([]),
   ]);
   return rows.map((campaign) => {
     const campaignBatches = batches.filter((batch) => batch.manualSmsCampaignId === campaign.id);
     const batchIds = campaignBatches.map((batch) => batch.id);
     const campaignReports = reports.filter((report) => batchIds.includes(report.manualSmsProviderBatchId));
+    const campaignRefunds = refundTransactions.filter((transaction) => transaction.manualSmsCampaignId === campaign.id);
+    const deliveryFailureRefundAmount = deliveryRefunds.filter((refund) => refund.manualSmsCampaignId === campaign.id).reduce((total, refund) => total + refund.amount, 0);
+    const refundedAmount = campaignRefunds.reduce((total, refund) => total + refund.amount, 0);
     return {
       id: campaign.id,
       senderId: campaign.senderId,
@@ -292,6 +297,9 @@ async function manualSmsSummariesFor(accountId: number, all = false) {
       messagePages: campaign.messagePages,
       pricePerPage: campaign.pricePerPage,
       amount: campaign.amount,
+      refundedAmount,
+      deliveryFailureRefundAmount,
+      netChargedAmount: Math.max(0, campaign.amount - refundedAmount),
       status: campaign.status,
       statusDetail: campaign.statusDetail,
       createdAt: campaign.createdAt,
