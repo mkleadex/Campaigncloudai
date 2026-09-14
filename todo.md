@@ -203,6 +203,3 @@
 - [x] Add configurable, auditable commission rules and earnings records for assigned-customer activity, keeping calculation and wallet-credit behavior controlled and idempotent.
 - [x] Add administrator dashboards for tier pricing, permissions, assignments, commissions, and activity while maintaining least-privilege customer access.
 - [x] Add migrations, wallet-integrity, role/permission, assignment, commission, audit, unit, browser, build, cleanup, and sole-super-admin validation before publishing.
-- [x] Diagnose why `/dashboard` issues a workspace API request before authentication is resolved and surfaces a sign-in error.
-- [x] Repair the dashboard authentication/query timing so signed-out visitors redirect quietly and valid sessions load normally.
-- [x] Add regression validation for dashboard auth guards, rerun tests/build, and publish the verified repair.

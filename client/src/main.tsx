@@ -6,7 +6,6 @@ import { createRoot } from "react-dom/client";
 import superjson from "superjson";
 import App from "./App";
 import { startLogin } from "./const";
-import { isWorkspaceSessionErrorMessage } from "./lib/workspaceAuthState";
 import "./index.css";
 
 const queryClient = new QueryClient();
@@ -15,23 +14,17 @@ const redirectToLoginIfUnauthorized = (error: unknown) => {
   if (!(error instanceof TRPCClientError)) return;
   if (typeof window === "undefined") return;
 
-  if (isWorkspaceSessionErrorMessage(error.message)) {
-    if (window.location.pathname !== "/login") window.location.assign("/login");
-    return true;
-  }
-
   const isUnauthorized = error.message === UNAUTHED_ERR_MSG;
 
-  if (!isUnauthorized) return false;
+  if (!isUnauthorized) return;
 
   startLogin();
-  return true;
 };
 
 queryClient.getQueryCache().subscribe(event => {
   if (event.type === "updated" && event.action.type === "error") {
     const error = event.query.state.error;
-    if (redirectToLoginIfUnauthorized(error)) return;
+    redirectToLoginIfUnauthorized(error);
     console.error("[API Query Error]", error);
   }
 });
@@ -39,7 +32,7 @@ queryClient.getQueryCache().subscribe(event => {
 queryClient.getMutationCache().subscribe(event => {
   if (event.type === "updated" && event.action.type === "error") {
     const error = event.mutation.state.error;
-    if (redirectToLoginIfUnauthorized(error)) return;
+    redirectToLoginIfUnauthorized(error);
     console.error("[API Mutation Error]", error);
   }
 });

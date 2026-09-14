@@ -1,6 +1,5 @@
 /** Server-backed workspace access with an automatic one-time legacy-browser migration. */
 import { trpc } from "@/lib/trpc";
-import { workspaceAuthReady } from "@/lib/workspaceAuthState";
 import { TRPCClientError } from "@trpc/client";
 import { createContext, ReactNode, useContext, useMemo, useState } from "react";
 
@@ -53,13 +52,12 @@ function clearLegacyAccount() {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const utils = trpc.useUtils();
   const [legacyAccount] = useState<LegacyWorkspaceAccount | null>(() => readLegacyAccount());
-  const session = trpc.workspaceAuth.me.useQuery(undefined, { retry: false, staleTime: 0, refetchOnMount: "always" });
+  const session = trpc.workspaceAuth.me.useQuery(undefined, { retry: false, staleTime: 60_000 });
   const register = trpc.workspaceAuth.register.useMutation();
   const login = trpc.workspaceAuth.login.useMutation();
   const logout = trpc.workspaceAuth.logout.useMutation();
   const [workspaceOverride, setWorkspaceOverride] = useState<WorkspaceAccount | null | undefined>(undefined);
-  const authReady = workspaceAuthReady({ hasOverride: workspaceOverride !== undefined, isFetchedAfterMount: session.isFetchedAfterMount, isFetching: session.isFetching });
-  const workspace = workspaceOverride === undefined && !authReady ? null : workspaceOverride === undefined ? session.data ?? null : workspaceOverride;
+  const workspace = workspaceOverride === undefined ? session.data ?? null : workspaceOverride;
 
   async function refreshSession() {
     const account = await utils.workspaceAuth.me.fetch();
@@ -70,7 +68,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const value = useMemo<AuthContextValue>(() => ({
     workspace,
     isAdmin: workspace?.role === "admin",
-    ready: authReady,
+    ready: !session.isLoading,
     createWorkspace: async (newAccount) => {
       try {
         const account = await register.mutateAsync(newAccount);
@@ -107,7 +105,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     signOut: async () => {
       try { await logout.mutateAsync(); } finally { setWorkspaceOverride(null); await utils.workspaceAuth.me.invalidate(); }
     },
-  }), [authReady, legacyAccount, login, logout, refreshSession, register, utils.workspaceAuth.me, workspace]);
+  }), [legacyAccount, login, logout, refreshSession, register, session.isLoading, utils.workspaceAuth.me, workspace]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
