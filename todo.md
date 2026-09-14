@@ -193,3 +193,5 @@
 - [x] Review the user-provided website content and determine the most suitable CampaignCloud AI page, section, or user flow for it.
 - [x] Integrate the approved content into the existing CampaignCloud AI design, navigation, and responsive experience.
 - [x] Validate content accuracy, responsive presentation, route behavior, tests, and production build before publishing.
+- [x] Add Create an account and Log in buttons beside the existing Start a campaign, Contact us, and See how it works hero actions without removing the top-right controls.
+- [x] Verify responsive hero CTA wrapping, route destinations, production build, and publish the update.
