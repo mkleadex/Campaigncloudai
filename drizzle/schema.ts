@@ -46,73 +46,6 @@ export const workspaceAccounts = mysqlTable("workspaceAccounts", {
   lastSignedIn: timestamp("lastSignedIn").defaultNow().notNull(),
 });
 
-/** Administrator-managed terms for the Agent, Partner, and Super Partner programme. */
-export const partnerTierSettings = mysqlTable("partnerTierSettings", {
-  id: int("id").autoincrement().primaryKey(),
-  tier: mysqlEnum("tier", ["agent", "partner", "super_partner"]).notNull().unique(),
-  label: varchar("label", { length: 80 }).notNull(),
-  upgradeFee: int("upgradeFee").notNull(),
-  commissionPercent: int("commissionPercent").notNull().default(0),
-  active: mysqlEnum("active", ["yes", "no"]).notNull().default("yes"),
-  allowAssignedCustomerView: mysqlEnum("allowAssignedCustomerView", ["yes", "no"]).notNull().default("yes"),
-  autoCreditCommission: mysqlEnum("autoCreditCommission", ["yes", "no"]).notNull().default("no"),
-  updatedByAccountId: int("updatedByAccountId"),
-  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
-  createdAt: timestamp("createdAt").defaultNow().notNull(),
-});
-
-/** One membership profile per workspace account; application administration remains a separate, protected role. */
-export const partnerMembershipProfiles = mysqlTable("partnerMembershipProfiles", {
-  id: int("id").autoincrement().primaryKey(),
-  accountId: int("accountId").notNull().unique(),
-  tier: mysqlEnum("tier", ["customer", "agent", "partner", "super_partner"]).notNull().default("customer"),
-  status: mysqlEnum("status", ["active", "suspended"]).notNull().default("active"),
-  tags: text("tags").notNull(),
-  assignedCustomerViewOverride: mysqlEnum("assignedCustomerViewOverride", ["inherit", "enabled", "disabled"]).notNull().default("inherit"),
-  commissionPercentOverride: int("commissionPercentOverride"),
-  updatedByAccountId: int("updatedByAccountId"),
-  upgradedAt: timestamp("upgradedAt"),
-  createdAt: timestamp("createdAt").defaultNow().notNull(),
-  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
-});
-
-/** A customer may have one designated programme representative at a time. */
-export const partnerCustomerAssignments = mysqlTable("partnerCustomerAssignments", {
-  id: int("id").autoincrement().primaryKey(),
-  partnerAccountId: int("partnerAccountId").notNull(),
-  customerAccountId: int("customerAccountId").notNull().unique(),
-  assignedByAccountId: int("assignedByAccountId").notNull(),
-  note: varchar("note", { length: 280 }),
-  assignedAt: timestamp("assignedAt").defaultNow().notNull(),
-  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
-});
-
-/** One immutable commission decision per approved programme transaction source. */
-export const partnerCommissionEarnings = mysqlTable("partnerCommissionEarnings", {
-  id: int("id").autoincrement().primaryKey(),
-  beneficiaryAccountId: int("beneficiaryAccountId").notNull(),
-  customerAccountId: int("customerAccountId").notNull(),
-  workspaceCampaignId: int("workspaceCampaignId").notNull().unique(),
-  sourceAmount: int("sourceAmount").notNull(),
-  commissionPercent: int("commissionPercent").notNull(),
-  amount: int("amount").notNull(),
-  status: mysqlEnum("status", ["pending", "credited", "void"]).notNull().default("pending"),
-  walletTransactionId: int("walletTransactionId").unique(),
-  creditedAt: timestamp("creditedAt"),
-  note: varchar("note", { length: 280 }),
-  createdAt: timestamp("createdAt").defaultNow().notNull(),
-});
-
-/** Append-only programme administration history for membership, settings, assignments, and earnings decisions. */
-export const partnerProgramAudit = mysqlTable("partnerProgramAudit", {
-  id: int("id").autoincrement().primaryKey(),
-  actorAccountId: int("actorAccountId"),
-  subjectAccountId: int("subjectAccountId"),
-  action: varchar("action", { length: 80 }).notNull(),
-  detail: text("detail"),
-  createdAt: timestamp("createdAt").defaultNow().notNull(),
-});
-
 /** Persistent in-app notifications created by administrators for one user or all users. */
 export const workspaceNotifications = mysqlTable("workspaceNotifications", {
   id: int("id").autoincrement().primaryKey(),
@@ -329,7 +262,7 @@ export const walletTransactions = mysqlTable("walletTransactions", {
   campaignId: int("campaignId"),
   manualSmsCampaignId: int("manualSmsCampaignId"),
   amount: int("amount").notNull(),
-  type: mysqlEnum("type", ["online_payment", "coupon_credit", "campaign_debit", "manual_sms_debit", "manual_sms_refund", "partner_upgrade", "partner_commission", "admin_adjustment"]).notNull(),
+  type: mysqlEnum("type", ["online_payment", "coupon_credit", "campaign_debit", "manual_sms_debit", "manual_sms_refund", "admin_adjustment"]).notNull(),
   status: mysqlEnum("status", ["pending", "confirmed", "void"]).notNull().default("pending"),
   reference: varchar("reference", { length: 128 }).notNull().unique(),
   provider: varchar("provider", { length: 40 }),
@@ -440,11 +373,6 @@ export const workspaceCampaigns = mysqlTable("workspaceCampaigns", {
 
 export type WorkspaceAccount = typeof workspaceAccounts.$inferSelect;
 export type InsertWorkspaceAccount = typeof workspaceAccounts.$inferInsert;
-export type PartnerTierSetting = typeof partnerTierSettings.$inferSelect;
-export type PartnerMembershipProfile = typeof partnerMembershipProfiles.$inferSelect;
-export type PartnerCustomerAssignment = typeof partnerCustomerAssignments.$inferSelect;
-export type PartnerCommissionEarning = typeof partnerCommissionEarnings.$inferSelect;
-export type PartnerProgramAuditRecord = typeof partnerProgramAudit.$inferSelect;
 export type WorkspaceSession = typeof workspaceSessions.$inferSelect;
 export type CampaignState = typeof campaignStates.$inferSelect;
 export type CampaignLga = typeof campaignLgas.$inferSelect;

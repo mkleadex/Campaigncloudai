@@ -27,7 +27,6 @@ import ManualSmsPage from "./pages/ManualSmsPage";
 import ManualSmsHistoryPage from "./pages/ManualSmsHistoryPage";
 import NotFound from "./pages/NotFound";
 import NotificationsPage from "./pages/NotificationsPage";
-import PartnerProgrammePage from "./pages/PartnerProgrammePage";
 import SecurityPage from "./pages/SecurityPage";
 import WalletPage from "./pages/WalletPage";
 function Router() {
@@ -45,7 +44,6 @@ function Router() {
       <Route path="/dashboard/manual-sms-history" component={ManualSmsHistoryPage} />
       <Route path="/dashboard/how-to" component={HowToUsePage} />
       <Route path="/dashboard/contact" component={ContactUsDashboardPage} />
-      <Route path="/dashboard/partner-program" component={PartnerProgrammePage} />
       <Route path="/dashboard/new-voice" component={CampaignWizard} />
       <Route path="/dashboard/campaigns" component={CampaignsPage} />
       <Route path="/dashboard/wallet" component={WalletPage} />

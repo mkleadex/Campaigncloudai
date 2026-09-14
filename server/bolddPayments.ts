@@ -9,7 +9,6 @@ import { randomBytes } from "node:crypto";
 import { paymentWebhookEvents, walletTransactions, workspaceCampaigns, workspaceWallets } from "../drizzle/schema";
 import { getDb } from "./db";
 import { ENV } from "./_core/env";
-import { recordPartnerCommissionForPaidCampaign } from "./partnerProgram";
 
 const BOLDD_API = "https://api.oneappgo.com/v1";
 const PROVIDER = "boldd";
@@ -185,12 +184,6 @@ export async function processBolddWebhook(payload: unknown) {
     }
     return true;
   });
-
-  if (processed && pending.campaignId) {
-    await recordPartnerCommissionForPaidCampaign(pending.campaignId).catch((error: unknown) => {
-      console.error("[Partner commission] provider-payment record failed", error);
-    });
-  }
 
   await recordWebhook({ providerReference: reference, eventType, status: processed ? "processed" : "verified", walletTransactionId: pending.id, payload, verification, detail: processed ? "Verified Boldd payment applied once." : "Verified duplicate delivery; no second balance or campaign update applied." });
   return { httpStatus: 200, outcome: processed ? "processed" as const : "duplicate" as const };
