@@ -25,6 +25,7 @@ import HowToUsePage from "./pages/HowToUsePage";
 import LegalPage from "./pages/LegalPage";
 import ManualSmsPage from "./pages/ManualSmsPage";
 import ManualSmsHistoryPage from "./pages/ManualSmsHistoryPage";
+import MembershipPage from "./pages/MembershipPage";
 import NotFound from "./pages/NotFound";
 import NotificationsPage from "./pages/NotificationsPage";
 import SecurityPage from "./pages/SecurityPage";
@@ -42,6 +43,7 @@ function Router() {
       <Route path="/dashboard/new-sms" component={CampaignWizard} />
       <Route path="/dashboard/manual-sms" component={ManualSmsPage} />
       <Route path="/dashboard/manual-sms-history" component={ManualSmsHistoryPage} />
+      <Route path="/dashboard/membership" component={MembershipPage} />
       <Route path="/dashboard/how-to" component={HowToUsePage} />
       <Route path="/dashboard/contact" component={ContactUsDashboardPage} />
       <Route path="/dashboard/new-voice" component={CampaignWizard} />

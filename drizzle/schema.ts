@@ -46,12 +46,15 @@ export const workspaceAccounts = mysqlTable("workspaceAccounts", {
   lastSignedIn: timestamp("lastSignedIn").defaultNow().notNull(),
 });
 
-/** Administrator-managed terms for the Agent, Partner, and Super Partner programme. */
+/** Administrator-managed terms for Silver, Gold, and Premium Partner memberships. */
 export const partnerTierSettings = mysqlTable("partnerTierSettings", {
   id: int("id").autoincrement().primaryKey(),
-  tier: mysqlEnum("tier", ["agent", "partner", "super_partner"]).notNull().unique(),
+  tier: mysqlEnum("tier", ["silver", "gold", "premium"]).notNull().unique(),
   label: varchar("label", { length: 80 }).notNull(),
   upgradeFee: int("upgradeFee").notNull(),
+  smsPricePerRecipient: int("smsPricePerRecipient"),
+  voicePricePerRecipient: int("voicePricePerRecipient"),
+  manualSmsPricePerPage: int("manualSmsPricePerPage"),
   commissionPercent: int("commissionPercent").notNull().default(0),
   active: mysqlEnum("active", ["yes", "no"]).notNull().default("yes"),
   allowAssignedCustomerView: mysqlEnum("allowAssignedCustomerView", ["yes", "no"]).notNull().default("yes"),
@@ -65,7 +68,7 @@ export const partnerTierSettings = mysqlTable("partnerTierSettings", {
 export const partnerMembershipProfiles = mysqlTable("partnerMembershipProfiles", {
   id: int("id").autoincrement().primaryKey(),
   accountId: int("accountId").notNull().unique(),
-  tier: mysqlEnum("tier", ["customer", "agent", "partner", "super_partner"]).notNull().default("customer"),
+  tier: mysqlEnum("tier", ["customer", "silver", "gold", "premium"]).notNull().default("customer"),
   status: mysqlEnum("status", ["active", "suspended"]).notNull().default("active"),
   tags: text("tags").notNull(),
   assignedCustomerViewOverride: mysqlEnum("assignedCustomerViewOverride", ["inherit", "enabled", "disabled"]).notNull().default("inherit"),

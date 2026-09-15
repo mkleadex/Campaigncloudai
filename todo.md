@@ -199,3 +199,9 @@
 - [x] Add secure custom-notification controls for notification title, message, priority, audience selection, and optional action destination.
 - [x] Improve user notification presentation and administrator delivery feedback without exposing personal data to unintended recipients.
 - [x] Add notification permission, targeting, read-state, unit, browser, build, cleanup, and administrator-access validation before publishing.
+- [x] Preserve current site behavior while adding only Silver Partner, Gold Partner, and Premium Partner memberships.
+- [x] Add administrator-configurable one-time membership upgrade prices and customer wallet-funded upgrade controls.
+- [x] Add administrator-controlled tier-specific campaign pricing adjustments for Silver, Gold, and Premium Partner accounts.
+- [x] Apply tier pricing consistently to eligible SMS, Voice, and Manual SMS estimates and persisted charges without altering non-member pricing.
+- [x] Add administrator controls to assign or change partner memberships, review upgrade records, and manage pricing configurations.
+- [x] Add tier, wallet, campaign-price, access-control, audit, unit, browser, build, cleanup, and sole-administrator regression validation.

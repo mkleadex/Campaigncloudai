@@ -15,6 +15,7 @@ import type { TrpcContext } from "./_core/context";
 import { createBolddCheckout, newBolddReference } from "./bolddPayments";
 import { getManualSmsPricing, pollManualSmsDeliveryReports, submitManualSmsCampaign } from "./manualSms";
 import { decryptManualSmsRecipient } from "./manualSmsRecipientCrypto";
+import { PARTNER_TIERS, adminSetPartnerMembership, adminSetPartnerTierSettings, partnerCampaignPriceForAccount, partnerProgrammeAdminDashboard, partnerProgramForAccount, upgradePartnerMembership, validatePartnerPricing } from "./partnerMembership";
 
 const campaignKind = z.enum(["SMS", "Voice"]);
 const paymentStatus = z.enum(["unpaid", "pending_online", "paid"]);
@@ -28,9 +29,9 @@ const contactStatus = z.enum(["open", "resolved", "closed"]);
 const contactPhone = z.string().trim().min(7, "Enter a valid contact phone number.").max(64).regex(/^[+()\-\s\d]+$/, "Enter a valid contact phone number.");
 const contactMessageBody = z.string().trim().min(10, "Write a message of at least 10 characters.").max(4_000, "Keep your message under 4,000 characters.");
 const notificationPriority = z.enum(["standard", "important", "urgent"]);
-export const CUSTOM_NOTIFICATION_ACTION_PATHS = ["/dashboard", "/dashboard/new-sms", "/dashboard/manual-sms", "/dashboard/manual-sms-history", "/dashboard/new-voice", "/dashboard/campaigns", "/dashboard/wallet", "/dashboard/transactions", "/dashboard/how-to", "/dashboard/contact"] as const;
+export const CUSTOM_NOTIFICATION_ACTION_PATHS = ["/dashboard", "/dashboard/new-sms", "/dashboard/manual-sms", "/dashboard/manual-sms-history", "/dashboard/new-voice", "/dashboard/campaigns", "/dashboard/wallet", "/dashboard/transactions", "/dashboard/how-to", "/dashboard/contact", "/dashboard/membership"] as const;
 const customNotificationActionPath = z.enum(CUSTOM_NOTIFICATION_ACTION_PATHS);
-const DASHBOARD_SHORTCUT_IDS = ["new-sms", "manual-sms", "manual-sms-history", "new-voice", "campaigns", "wallet", "transactions", "how-to", "contact"] as const;
+const DASHBOARD_SHORTCUT_IDS = ["new-sms", "manual-sms", "manual-sms-history", "new-voice", "campaigns", "wallet", "transactions", "how-to", "contact", "membership"] as const;
 const dashboardShortcutId = z.enum(DASHBOARD_SHORTCUT_IDS);
 const trainingVideoUploadTypes = z.enum(["video/mp4", "video/webm", "video/ogg", "video/quicktime"]);
 const trainingThumbnailUploadTypes = z.enum(["image/jpeg", "image/png", "image/webp"]);
@@ -115,12 +116,13 @@ export function effectiveTierRate(tier: { pricePerRecipient: number; discountPer
   return Math.round(tier.pricePerRecipient * (100 - tier.discountPercent) / 100);
 }
 
-async function pricingForQuantity(quantity: number) {
+async function pricingForQuantity(quantity: number, accountId: number, campaignType: "SMS" | "Voice") {
   await bootstrapPricing();
   const tier = (await pricingRows(true)).find((item) => quantity >= item.minQuantity && (item.maxQuantity === null || quantity <= item.maxQuantity));
   if (!tier) throw new TRPCError({ code: "BAD_REQUEST", message: "No active administrator pricing tier covers this campaign quantity." });
-  const effectiveRate = effectiveTierRate(tier);
-  return { tier, effectiveRate };
+  const standardRate = effectiveTierRate(tier);
+  const memberRate = await partnerCampaignPriceForAccount(accountId, campaignType);
+  return { tier, effectiveRate: memberRate.overrideRate ?? standardRate, standardRate, membership: memberRate };
 }
 
 export function hasActivePricingOverlap(input: { minQuantity: number; maxQuantity: number | null }, rows: Array<{ id: number | string; minQuantity: number; maxQuantity: number | null; status: "active" | "inactive" }>, excludingId?: number) {
@@ -404,7 +406,7 @@ export const workspaceManagementRouter = router({
     await bootstrapGeography();
     await bootstrapPricing();
     const wallet = await ensureWallet(account.id);
-    const [geography, campaigns, transactions, link, notifications, dedicatedNumbers, pricingTiers, manualSmsPricingRow, manualSmsCampaigns, reportPresets, shortcutPreferences, trainingLibrary, contactConversations] = await Promise.all([
+    const [geography, campaigns, transactions, link, notifications, dedicatedNumbers, pricingTiers, manualSmsPricingRow, manualSmsCampaigns, reportPresets, shortcutPreferences, trainingLibrary, contactConversations, partnerProgramme] = await Promise.all([
       geographyRows(),
       campaignsFor(account.id),
       (await dbOrThrow()).select().from(walletTransactions).where(eq(walletTransactions.accountId, account.id)).orderBy(desc(walletTransactions.createdAt)).limit(25),
@@ -418,8 +420,10 @@ export const workspaceManagementRouter = router({
       shortcutPreferencesFor(account.id),
       trainingVideosForAccount(account.id),
       contactConversationsForAccount(account.id),
+      partnerProgramForAccount(account.id),
     ]);
-    return { geography, campaigns, transactions, paymentLink: link, wallet, notifications, dedicatedNumbers, pricingTiers, manualSmsPricing: manualSmsPricingRow, manualSmsCampaigns, reportPresets, shortcutPreferences, trainingVideos: trainingLibrary, contactConversations, profile: { fullName: account.fullName, organization: account.organization, email: account.email, phone: account.phone, role: account.role, accessStatus: account.accessStatus } };
+    const manualPrice = await partnerCampaignPriceForAccount(account.id, "Manual SMS");
+    return { geography, campaigns, transactions, paymentLink: link, wallet, notifications, dedicatedNumbers, pricingTiers, manualSmsPricing: manualSmsPricingRow ? { ...manualSmsPricingRow, effectivePricePerPage: manualPrice.overrideRate ?? manualSmsPricingRow.pricePerPage, standardPricePerPage: manualSmsPricingRow.pricePerPage } : null, manualSmsCampaigns, reportPresets, shortcutPreferences, trainingVideos: trainingLibrary, contactConversations, partnerProgramme, profile: { fullName: account.fullName, organization: account.organization, email: account.email, phone: account.phone, role: account.role, accessStatus: account.accessStatus } };
   }),
   updateProfile: publicProcedure.input(z.object({ organization: z.string().trim().max(200) })).mutation(async ({ ctx, input }) => {
     const account = await accountForRequest(ctx);
@@ -448,10 +452,24 @@ export const workspaceManagementRouter = router({
       assignedNumberId = assigned[0].id;
     }
     if (assignedNumberId && requestDedicatedNumber) throw new TRPCError({ code: "BAD_REQUEST", message: "Select an assigned number or request a new number, not both." });
-    const pricing = await pricingForQuantity(input.requestedQuantity);
+    const pricing = await pricingForQuantity(input.requestedQuantity, account.id, input.type);
     const amount = input.requestedQuantity * pricing.effectiveRate + (input.type === "Voice" && requestDedicatedNumber ? 95_000 : 0);
     const result = await db.insert(workspaceCampaigns).values({ accountId: account.id, type: input.type, stateId: input.stateId, lgaId: input.lgaId, requestedQuantity: input.requestedQuantity, amount, senderId: input.senderId || null, message: input.message || null, dedicatedNumber: requestDedicatedNumber ? "yes" : "no", dedicatedNumberId: assignedNumberId, scheduledFor: schedule.scheduledFor, scheduleType: schedule.scheduleType, urgentReason: schedule.urgentReason, audioKey: input.audioKey || null, audioUrl: input.audioUrl || null, audioDurationSeconds: input.audioDurationSeconds ?? null, paymentStatus: "unpaid", reviewStatus: "not_submitted", deliveryStatus: "not_scheduled" });
-    return { id: Number(result[0].insertId), amount, rate: pricing.effectiveRate, pricingTierId: pricing.tier.id, paymentStatus: "unpaid" as const };
+    return { id: Number(result[0].insertId), amount, rate: pricing.effectiveRate, standardRate: pricing.standardRate, membership: pricing.membership, pricingTierId: pricing.tier.id, paymentStatus: "unpaid" as const };
+  }),
+  partnerProgramme: publicProcedure.query(async ({ ctx }) => {
+    const account = await accountForRequest(ctx);
+    return partnerProgramForAccount(account.id);
+  }),
+  upgradePartnerMembership: publicProcedure.input(z.object({ targetTier: z.enum(PARTNER_TIERS) })).mutation(async ({ ctx, input }) => {
+    const account = await accountForRequest(ctx);
+    try {
+      const result = await upgradePartnerMembership({ accountId: account.id, targetTier: input.targetTier });
+      await createNotification({ recipientAccountId: account.id, title: "Partner membership upgraded", body: `Your ${result.label} upgrade is active. New campaign estimates will use any administrator-configured Partner prices for this tier.`, type: "account", actionPath: "/dashboard/membership" });
+      return result;
+    } catch (error) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: error instanceof Error ? error.message : "Unable to upgrade this Partner membership." });
+    }
   }),
   cancelUnpaidCampaign: publicProcedure.input(z.object({ campaignId: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
     const account = await accountForRequest(ctx);
@@ -642,6 +660,31 @@ export const workspaceManagementRouter = router({
     return { success: true };
   }),
   admin: router({
+    partnerProgramme: publicProcedure.query(async ({ ctx }) => {
+      await adminForRequest(ctx);
+      return partnerProgrammeAdminDashboard();
+    }),
+    setPartnerTierSettings: publicProcedure.input(z.object({ tier: z.enum(PARTNER_TIERS), upgradeFee: z.number().int().min(1).max(50_000_000), smsPricePerRecipient: z.number().int().min(1).max(10_000_000).nullable(), voicePricePerRecipient: z.number().int().min(1).max(10_000_000).nullable(), manualSmsPricePerPage: z.number().int().min(1).max(10_000_000).nullable(), active: z.enum(["yes", "no"]) })).mutation(async ({ ctx, input }) => {
+      const admin = await adminForRequest(ctx);
+      try {
+        validatePartnerPricing(input);
+        await adminSetPartnerTierSettings({ adminId: admin.id, ...input });
+        return { success: true };
+      } catch (error) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: error instanceof Error ? error.message : "Unable to update Partner tier settings." });
+      }
+    }),
+    setPartnerMembership: publicProcedure.input(z.object({ accountId: z.number().int().positive(), tier: z.enum(["customer", ...PARTNER_TIERS]), status: z.enum(["active", "suspended"]), tags: z.array(z.string().trim().min(2).max(40)).max(8) })).mutation(async ({ ctx, input }) => {
+      const admin = await adminForRequest(ctx);
+      try {
+        await adminSetPartnerMembership({ adminId: admin.id, ...input });
+        const label = input.tier === "customer" ? "Customer" : `${input.tier[0].toUpperCase()}${input.tier.slice(1)} Partner`;
+        await createNotification({ recipientAccountId: input.accountId, title: "Partner membership updated", body: `Your membership is now ${label}${input.status === "suspended" ? " and is suspended" : ""}.`, type: "account", actionPath: "/dashboard/membership", createdByAccountId: admin.id });
+        return { success: true };
+      } catch (error) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: error instanceof Error ? error.message : "Unable to update Partner membership." });
+      }
+    }),
     dashboard: publicProcedure.query(async ({ ctx }) => {
       await adminForRequest(ctx);
       await bootstrapGeography();

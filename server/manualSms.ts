@@ -11,6 +11,7 @@ import { getDb } from "./db";
 import { ENV } from "./_core/env";
 import { sdk } from "./_core/sdk";
 import { encryptManualSmsRecipient, manualSmsRecipientLookupHash } from "./manualSmsRecipientCrypto";
+import { partnerCampaignPriceForAccount } from "./partnerMembership";
 
 const HOLLATAGS_SEND = "https://sms.hollatags.com/api/send";
 const HOLLATAGS_REPORT = "https://sms.hollatags.com/api/report/";
@@ -250,13 +251,15 @@ export async function submitManualSmsCampaign(input: { accountId: number; recipi
   if (!message || message.length > 905) throw new Error("Manual SMS text must contain 1 to 905 characters.");
   const pricing = await getManualSmsPricing();
   if (!pricing || pricing.status !== "active" || pricing.pricePerPage <= 0) throw new Error("Manual SMS is not available until an administrator activates its price.");
+  const memberPricing = await partnerCampaignPriceForAccount(input.accountId, "Manual SMS");
+  const pricePerPage = memberPricing.overrideRate ?? pricing.pricePerPage;
   const messagePages = manualSmsPageCount(message);
-  const amount = recipients.length * messagePages * pricing.pricePerPage;
+  const amount = recipients.length * messagePages * pricePerPage;
 
   const campaignResult = await db.transaction(async (tx) => {
     const walletDebit = await tx.update(workspaceWallets).set({ balance: sql`${workspaceWallets.balance} - ${amount}` }).where(and(eq(workspaceWallets.accountId, input.accountId), sql`${workspaceWallets.balance} >= ${amount}`));
     if (Number(walletDebit[0].affectedRows ?? 0) !== 1) throw new Error("Your available wallet balance is not enough for this Manual SMS campaign.");
-    const campaign = await tx.insert(manualSmsCampaigns).values({ accountId: input.accountId, senderId, message, recipientCount: recipients.length, messagePages, pricePerPage: pricing.pricePerPage, amount, consentConfirmed: "yes", status: "processing" });
+    const campaign = await tx.insert(manualSmsCampaigns).values({ accountId: input.accountId, senderId, message, recipientCount: recipients.length, messagePages, pricePerPage, amount, consentConfirmed: "yes", status: "processing" });
     const campaignId = Number(campaign[0].insertId);
     await tx.insert(manualSmsRecipientRecords).values(recipients.map((recipient) => ({ accountId: input.accountId, manualSmsCampaignId: campaignId, recipientMasked: recipient.masked, recipientLookupHash: recipient.lookupHash, recipientCiphertext: encryptManualSmsRecipient(recipient.number), submissionStatus: "PENDING" })));
     await tx.insert(walletTransactions).values({ accountId: input.accountId, manualSmsCampaignId: campaignId, amount: -amount, type: "manual_sms_debit", status: "confirmed", reference: `MSMS-${campaignId}-${randomBytes(6).toString("hex").toUpperCase()}`, provider: PROVIDER, note: `Manual SMS reserved for ${recipients.length} recipients × ${messagePages} page${messagePages === 1 ? "" : "s"}` });
@@ -296,7 +299,7 @@ export async function submitManualSmsCampaign(input: { accountId: number; recipi
     }
   }
 
-  const chargedAmount = acceptedCount * messagePages * pricing.pricePerPage;
+  const chargedAmount = acceptedCount * messagePages * pricePerPage;
   const refundAmount = amount - chargedAmount;
   const finalStatus = acceptedCount === recipients.length ? "submitted" : acceptedCount > 0 ? "partial" : "failed";
   await db.transaction(async (tx) => {
