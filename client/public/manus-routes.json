@@ -1,0 +1,31 @@
+{
+  "routes": [
+    { "path": "/", "title": "CampaignCloud AI" },
+    { "path": "/login", "title": "Log in" },
+    { "path": "/register", "title": "Create an account" },
+    { "path": "/forgot-password", "title": "Forgot password" },
+    { "path": "/reset-password", "title": "Reset password" },
+    { "path": "/dashboard", "title": "Dashboard" },
+    { "path": "/dashboard/new-sms", "title": "New SMS campaign" },
+    { "path": "/dashboard/manual-sms", "title": "Manual SMS campaign" },
+    { "path": "/dashboard/manual-sms-history", "title": "Manual SMS history" },
+    { "path": "/dashboard/membership", "title": "Membership" },
+    { "path": "/dashboard/how-to", "title": "How to use CampaignCloud AI" },
+    { "path": "/dashboard/contact", "title": "Contact us" },
+    { "path": "/dashboard/new-voice", "title": "New voice campaign" },
+    { "path": "/dashboard/campaigns", "title": "My campaigns" },
+    { "path": "/dashboard/wallet", "title": "Wallet" },
+    { "path": "/dashboard/transactions", "title": "Transactions" },
+    { "path": "/dashboard/notifications", "title": "Notifications" },
+    { "path": "/dashboard/profile", "title": "Profile" },
+    { "path": "/dashboard/security", "title": "Security" },
+    { "path": "/admin", "title": "Admin console" },
+    { "path": "/admin/manual-sms", "title": "Admin manual SMS" },
+    { "path": "/admin/wallets", "title": "Admin wallets" },
+    { "path": "/admin/finance", "title": "Finance audit" },
+    { "path": "/security", "title": "Security" },
+    { "path": "/contact", "title": "Contact us" },
+    { "path": "/legal/:page", "title": "Legal" },
+    { "path": "/404", "title": "Not found" }
+  ]
+}
